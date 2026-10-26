@@ -74,3 +74,12 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     return Settings()
+
+
+class AIUnavailableError(RuntimeError):
+    """OpenAI is not configured on this server; AI features must report unavailable, not crash."""
+
+
+def require_openai_configured() -> None:
+    if not get_settings().OPENAI_API_KEY.strip():
+        raise AIUnavailableError("OPENAI_API_KEY is not configured")

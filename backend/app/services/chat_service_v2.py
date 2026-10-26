@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import ChatMessage, ChatSession
 from app.models.user import User
+from app.core.config import require_openai_configured
 from app.repositories.chat_repository import (
     ChatMessageRepository,
     ChatSessionRepository,
@@ -82,11 +83,16 @@ class ChatServiceV2:
         self.message_repo = ChatMessageRepository(session)
         self.mood_repo = MoodRepository(session)
 
-        # AI risk detector (gpt-4.1-nano - nhanh + thông minh)
-        self.risk_detector = get_ai_risk_detector()
+    # AI clients are resolved on first use so session/history endpoints work without OpenAI config.
+    @property
+    def risk_detector(self):
+        require_openai_configured()
+        return get_ai_risk_detector()
 
-        # FAST: Direct OpenAI client (no LangChain)
-        self.chatbot = get_chatbot_service_v2()
+    @property
+    def chatbot(self):
+        require_openai_configured()
+        return get_chatbot_service_v2()
 
     async def create_session(self, user: User) -> SessionCreateResponse:
         """Create a new chat session for the user."""
@@ -143,7 +149,6 @@ class ChatServiceV2:
         Estimated improvement: First token trong ~1-2s (thay vì 3-5s)
         """
         import time
-        import asyncio
         start_time = time.time()
 
         # 1. Validate session (quick - single DB query)
@@ -170,17 +175,9 @@ class ChatServiceV2:
 
         logger.debug(f"[ChatV2] AI risk detection done in {time.time() - start_time:.3f}s")
 
-        # 3. PARALLEL: Fetch history and mood WHILE preparing stream
-        # Không await ngay - để chạy song song
-        history_task = asyncio.create_task(
-            self.message_repo.get_recent_messages(session_id, limit=5)  # Giảm từ 10 xuống 5
-        )
-        mood_task = asyncio.create_task(
-            self.mood_repo.get_last_n_days(user.id, 3)  # Giảm từ 5 xuống 3
-        )
-
-        # 4. Await history/mood (should be fast - simple queries)
-        history, mood_entries = await asyncio.gather(history_task, mood_task)
+        # 3-4. Fetch history and mood. Sequential: one AsyncSession cannot run concurrent queries.
+        history = await self.message_repo.get_recent_messages(session_id, limit=5)
+        mood_entries = await self.mood_repo.get_last_n_days(user.id, 3)
 
         logger.debug(f"[ChatV2] DB queries done in {time.time() - start_time:.3f}s")
 

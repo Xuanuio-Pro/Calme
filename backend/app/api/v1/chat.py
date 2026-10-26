@@ -3,6 +3,7 @@ Chat Router - API endpoints for Module 3 AI Psychological Chatbot.
 Only authenticated students can access these endpoints.
 """
 import json
+import logging
 import sys
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import Response
 
+from app.core.config import AIUnavailableError
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models.user import User
@@ -37,6 +39,11 @@ from app.services.chat_service_v2 import (
 )
 
 router = APIRouter(prefix="/chat", tags=["Chat - AI Psychological Chatbot"])
+logger = logging.getLogger(__name__)
+
+# Stable error codes the web client branches on (SSE "error" content / HTTP detail).
+AI_UNAVAILABLE = "AI_UNAVAILABLE"
+CHAT_FAILED = "CHAT_FAILED"
 
 
 # Dependency to get student user only
@@ -181,6 +188,11 @@ async def send_message(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Phiên chat đã kết thúc, không thể gửi tin nhắn",
         )
+    except AIUnavailableError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=AI_UNAVAILABLE,
+        )
 
 
 @router.post(
@@ -224,8 +236,12 @@ async def send_message_stream(
         except SessionEndedError:
             error_data = {"type": "error", "content": "Session ended"}
             yield f"data: {json.dumps(error_data)}\n\n"
-        except Exception as e:
-            error_data = {"type": "error", "content": str(e)}
+        except AIUnavailableError:
+            error_data = {"type": "error", "content": AI_UNAVAILABLE}
+            yield f"data: {json.dumps(error_data)}\n\n"
+        except Exception:
+            logger.exception("Chat stream failed for session %s", session_id)
+            error_data = {"type": "error", "content": CHAT_FAILED}
             yield f"data: {json.dumps(error_data)}\n\n"
     
     return StreamingResponse(
@@ -296,10 +312,12 @@ async def send_message_stream_v2(
         except SessionEndedErrorV2:
             error_data = {"type": "error", "content": "Session ended"}
             yield f"data: {json.dumps(error_data)}\n\n"
-        except Exception as e:
-            import traceback
-            traceback.print_exc()
-            error_data = {"type": "error", "content": str(e)}
+        except AIUnavailableError:
+            error_data = {"type": "error", "content": AI_UNAVAILABLE}
+            yield f"data: {json.dumps(error_data)}\n\n"
+        except Exception:
+            logger.exception("Chat stream v2 failed for session %s", session_id)
+            error_data = {"type": "error", "content": CHAT_FAILED}
             yield f"data: {json.dumps(error_data)}\n\n"
 
     return StreamingResponse(

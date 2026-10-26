@@ -24,7 +24,7 @@ from fastapi import (
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
+from app.core.config import AIUnavailableError, get_settings, require_openai_configured
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.models.chat import ChatSession
@@ -100,6 +100,12 @@ async def voice_chat_websocket(
         
     except Exception as e:
         await websocket.close(code=4001, reason=f"Auth failed: {str(e)}")
+        return
+
+    try:
+        require_openai_configured()
+    except AIUnavailableError:
+        await websocket.close(code=1013, reason="AI_UNAVAILABLE")
         return
     
     # Connect to OpenAI Realtime API
@@ -273,6 +279,10 @@ async def create_rtc_session(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only students can use voice chat"
         )
+    try:
+        require_openai_configured()
+    except AIUnavailableError:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="AI_UNAVAILABLE")
 
     print(f"[VoiceChat RTC] Creating ephemeral session for user {current_user.id}...")
 

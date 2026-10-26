@@ -2,8 +2,10 @@
 Chat Service - Orchestrator for chat functionality.
 Coordinates sessions, messages, risk detection, and AI responses.
 """
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import require_openai_configured
 from app.models.chat import ChatMessage, ChatSession
 from app.models.user import User
 from app.repositories.chat_repository import (
@@ -64,8 +66,17 @@ class ChatService:
         self.session_repo = ChatSessionRepository(session)
         self.message_repo = ChatMessageRepository(session)
         self.mood_repo = MoodRepository(session)  # For mood history context
-        self.risk_detector = get_ai_risk_detector()  # Use AI-powered detector
-        self.chatbot = get_chatbot_service()
+
+    # AI clients are resolved on first use so session/history endpoints work without OpenAI config.
+    @property
+    def risk_detector(self):
+        require_openai_configured()
+        return get_ai_risk_detector()
+
+    @property
+    def chatbot(self):
+        require_openai_configured()
+        return get_chatbot_service()
     
     async def create_session(self, user: User) -> SessionCreateResponse:
         """Create a new chat session for the user."""
@@ -257,16 +268,9 @@ class ChatService:
             )
         )
         
-        # 3. PARALLEL: Fetch mood history and message history concurrently
-        history_task = asyncio.create_task(
-            self.message_repo.get_recent_messages(session_id, limit=10)
-        )
-        mood_task = asyncio.create_task(
-            self.mood_repo.get_last_n_days(user.id, 5)
-        )
-        
-        # 4. Wait for history and mood (usually fast - DB queries)
-        history, mood_entries = await asyncio.gather(history_task, mood_task)
+        # 3-4. Fetch history and mood. Sequential: one AsyncSession cannot run concurrent queries.
+        history = await self.message_repo.get_recent_messages(session_id, limit=10)
+        mood_entries = await self.mood_repo.get_last_n_days(user.id, 5)
         
         mood_history = [
             {
