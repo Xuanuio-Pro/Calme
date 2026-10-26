@@ -32,6 +32,7 @@ const AnonymousLetter = ({ onBack }) => {
     });
 
     // AI Guidance Received
+    const [deliveryStatus, setDeliveryStatus] = useState(null);
     const [aiGuidance, setAiGuidance] = useState(null);
 
     const options = letterOptions;
@@ -126,6 +127,7 @@ const AnonymousLetter = ({ onBack }) => {
             const result = await submitLetter(letterData);
 
             if (result.success) {
+                setDeliveryStatus(result.deliveryStatus);
                 // Save guidance FIRST before updating UI state
                 const receivedGuidance = result.guidance || "• Cảm ơn bạn đã dũng cảm báo cáo\n• Chúng tớ sẽ hỗ trợ bạn sớm nhất";
 
@@ -180,8 +182,8 @@ const AnonymousLetter = ({ onBack }) => {
                             <path d="M20 6L9 17L4 12" stroke="#4CAF50" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
                         </svg>
                     </div>
-                    <h2 className="text-2xl font-bold text-[#363853] mb-2">Đã gửi thành công!</h2>
-                    <p className="text-gray-500 mb-6">Cảm ơn bạn đã dũng cảm chia sẻ. Thầy cô sẽ sớm hỗ trợ bạn.</p>
+                    <h2 className="text-2xl font-bold text-[#363853] mb-2">Đã lưu báo cáo!</h2>
+                    <p className="text-gray-500 mb-6">{deliveryStatus === 'SENT' ? 'Báo cáo đã được chuyển đến nơi tiếp nhận.' : deliveryStatus === 'NO_RECIPIENT' ? 'Báo cáo đã được lưu. Quản trị viên cần cấu hình nơi tiếp nhận.' : 'Báo cáo đã được lưu; việc chuyển đến nơi tiếp nhận chưa hoàn tất.'}</p>
 
                     {/* Display AI Guidance if available */}
                     {aiGuidance && (

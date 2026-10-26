@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { API_BASE_URL } from '../api/baseUrl';
+import { authenticatedFetch } from '../api/client';
 
 const VoiceChat = ({ onBack }) => {
     const [status, setStatus] = useState('idle'); // idle, connecting, listening, speaking
@@ -60,25 +62,11 @@ const VoiceChat = ({ onBack }) => {
                 throw new Error('Vui lòng đăng nhập lại');
             }
 
-            // Auto-detect API URL based on current host
-            const getApiBaseUrl = () => {
-                if (typeof window !== 'undefined') {
-                    const protocol = window.location.protocol;
-                    const hostname = window.location.hostname;
-                    const isRealDomain = hostname.includes('.') && !/^\d+\.\d+\.\d+\.\d+$/.test(hostname);
-                    if (isRealDomain) {
-                        return `${protocol}//${hostname}`;
-                    }
-                    return `${protocol}//${hostname}:8000`;
-                }
-                return 'http://localhost:8000';
-            };
-
-            const apiBaseUrl = getApiBaseUrl();
+            const apiBaseUrl = API_BASE_URL;
 
             // Step 1: Get ephemeral token from our backend
             console.log('[VoiceChat] Requesting ephemeral token from backend...');
-            const tokenResponse = await fetch(`${apiBaseUrl}/api/v1/voice-chat/rtc/session`, {
+            const tokenResponse = await authenticatedFetch(`${apiBaseUrl}/api/v1/voice-chat/rtc/session`, {
                 method: 'POST',
                 headers: {
                     'Authorization': `Bearer ${authToken}`,

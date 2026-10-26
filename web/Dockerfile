@@ -14,6 +14,8 @@ COPY . .
 
 # Build with NODE_ENV=production for optimizations
 ENV NODE_ENV=production
+ARG VITE_API_BASE_URL
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
 # Stage 2: Serve
@@ -25,7 +27,7 @@ COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/package.json ./
 
 # Install serve and curl for healthcheck
-RUN npm install -g serve && apk add --no-cache curl
+RUN npm install -g serve@14.2.6 && apk add --no-cache curl
 
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \

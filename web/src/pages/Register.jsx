@@ -12,6 +12,7 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
     });
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState('');
+    const [verificationRequired, setVerificationRequired] = useState(false);
     const [success, setSuccess] = useState(false);
 
     const handleChange = (field, value) => {
@@ -33,8 +34,8 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
             return;
         }
 
-        if (formData.password.length < 6) {
-            setError('Mật khẩu phải có ít nhất 6 ký tự');
+        if (formData.password.length < 8 || new TextEncoder().encode(formData.password).length > 72) {
+            setError('Mật khẩu cần ít nhất 8 ký tự và tối đa 72 byte UTF-8');
             return;
         }
 
@@ -42,7 +43,6 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
         setError('');
 
         try {
-            console.log('🔵 Registering...');
             const response = await apiClient.post('/api/v1/auth/register', {
                 username: formData.username,
                 email: formData.email,
@@ -50,8 +50,8 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
                 full_name: formData.fullName,
                 // phone and school_id are optional, backend will set role to STUDENT automatically
             });
-            console.log('✅ Register response:', response);
 
+            setVerificationRequired(response.data.email_verification_required);
             setSuccess(true);
             setTimeout(() => {
                 onRegisterSuccess?.();
@@ -94,7 +94,7 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
                                 <span className="text-4xl">✅</span>
                             </div>
                             <h3 className="text-[#363853] font-bold text-lg">Đăng ký thành công!</h3>
-                            <p className="text-[#363853]/60 text-sm mt-2">Đang chuyển đến trang đăng nhập...</p>
+                            <p className="text-[#363853]/60 text-sm mt-2">{verificationRequired ? 'Hãy kiểm tra hộp thư để xác thực email trước khi đăng nhập.' : 'Đang chuyển đến trang đăng nhập…'}</p>
                         </motion.div>
                     ) : (
                         <>

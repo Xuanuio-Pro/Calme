@@ -11,6 +11,8 @@ import MoodHistory from './pages/MoodHistory';
 import Notifications from './pages/Notifications';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import AccountRecovery from './pages/AccountRecovery';
+import { authAPI } from './api/auth';
 import VoiceChat from './pages/VoiceChat';
 import QuizMap from './pages/QuizMap';
 import OrgDashboard from './pages/OrgDashboard';
@@ -27,22 +29,31 @@ if (import.meta.env.DEV) {
 import { isAuthenticated, getCurrentUser } from './api';
 
 function App() {
+    const [recovery, setRecovery] = useState(() => {
+        const params = new URLSearchParams(window.location.hash.slice(1));
+        return ['reset', 'verify'].includes(params.get('auth')) ? { mode: params.get('auth'), token: params.get('token') || '' } : null;
+    });
     const [viewStack, setViewStack] = useState(['home']);
     const [user, setUser] = useState(null);
     const [authView, setAuthView] = useState('login'); // 'login' or 'register'
     const [isCheckingAuth, setIsCheckingAuth] = useState(true);
     const currentView = viewStack[viewStack.length - 1];
 
-    // Check auth on mount
     useEffect(() => {
-        const checkAuth = () => {
-            if (isAuthenticated()) {
-                const savedUser = getCurrentUser();
-                setUser(savedUser);
-            }
-            setIsCheckingAuth(false);
-        };
+        let active = true;
+        const ended = () => { setUser(null); setViewStack(['home']); };
+        window.addEventListener('calmi:session-ended', ended);
+        async function checkAuth() {
+            try {
+                if (isAuthenticated()) {
+                    const response = await authAPI.getMe();
+                    if (active) setUser(response.data);
+                }
+            } catch { if (active) setUser(null); }
+            finally { if (active) setIsCheckingAuth(false); }
+        }
         checkAuth();
+        return () => { active = false; window.removeEventListener('calmi:session-ended', ended); };
     }, []);
 
     const navigate = (view) => {
@@ -61,14 +72,13 @@ function App() {
         setViewStack(['home']);
     };
 
-    const handleLogout = () => {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
-        localStorage.removeItem('user');
-        localStorage.removeItem('calmi_session_id');
-        localStorage.removeItem('calmi_chat_history');
+    const handleLogout = async () => {
+        try { await authAPI.logout(); }
+        catch { window.alert('Đã đăng xuất trên thiết bị này. Chưa xác nhận được việc thu hồi phiên trên máy chủ; hãy thử lại khi có mạng.'); }
         setUser(null);
     };
+
+    if (recovery) return <AccountRecovery {...recovery} onBack={() => { setRecovery(null); setAuthView('login'); }} />;
 
     // Loading state
     if (isCheckingAuth) {
@@ -101,6 +111,7 @@ function App() {
                                 <Login
                                     onLoginSuccess={handleLoginSuccess}
                                     onNavigateRegister={() => setAuthView('register')}
+                                    onRecovery={mode => setRecovery({ mode })}
                                 />
                             </motion.div>
                         ) : (

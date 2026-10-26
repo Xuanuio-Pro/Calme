@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import AccountSecurity from '../components/AccountSecurity';
 import ConfirmModal from '../components/ConfirmModal';
 import { getFromStorage } from '../services/storage';
 
@@ -76,6 +77,7 @@ const AccountSettings = ({ onBack, onLogout }) => {
                     </button>
                 </div>
 
+                <AccountSecurity />
                 {/* Account Actions */}
                 <div className="space-y-3">
                     <h3 className="text-sm font-bold text-gray-400 uppercase tracking-wider ml-1">Cài đặt chung</h3>

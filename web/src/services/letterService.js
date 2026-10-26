@@ -29,22 +29,8 @@ export const letterOptions = {
  * @param {string} severity - Severity level from AI (optional)
  * @returns {Array} Array of destination objects
  */
-export const getDefaultDestinations = (severity = 'MEDIUM') => {
-    const destinations = [];
-
-    // Always send email to admin for all reports
-    destinations.push({
-        destination_type: 'EMAIL',
-        destination_email: 'vamcrizermcgaming@gmail.com',
-    });
-
-    // For HIGH/EMERGENCY severity, can add additional destinations
-    if (severity === 'HIGH' || severity === 'EMERGENCY') {
-        // Can add more destinations here if needed
-    }
-
-    return destinations;
-};
+// The server chooses configured recipients for the authenticated school.
+export const getDefaultDestinations = () => [];
 
 /**
  * Gửi báo cáo ẩn danh
@@ -90,7 +76,8 @@ export const submitLetter = async (letterData) => {
             timestamp: Date.now(),
             status: 'sent',
             severity: response.data.severity_level,
-            guidance: response.data.ai_guidance,  // Fixed: backend returns 'ai_guidance'
+            guidance: response.data.ai_guidance,
+            deliveryStatus: response.data.delivery_status,
         };
         saveLetter(letter);
 
@@ -98,7 +85,8 @@ export const submitLetter = async (letterData) => {
             success: true,
             reportId: response.data.id,  // Fixed: backend returns 'id'
             severity: response.data.severity_level,
-            guidance: response.data.ai_guidance,  // Fixed: backend returns 'ai_guidance'
+            guidance: response.data.ai_guidance,
+            deliveryStatus: response.data.delivery_status,
         };
     } catch (error) {
         console.error('Submit letter error:', error);
@@ -126,7 +114,7 @@ export const submitLetter = async (letterData) => {
 export const getIncidentTypes = async () => {
     try {
         const response = await reportsAPI.getIncidentTypes();
-        return response.data.incident_types || [];
+        return response.data || [];
     } catch (error) {
         console.error('Get incident types error:', error);
         // Fallback: use local options
@@ -177,43 +165,26 @@ export const getReportDetail = async (reportId) => {
     }
 };
 
+// Draft/history cache is bound to the logged-in account. Never read the legacy shared key.
+function historyKey() {
+    try { return `anonymous_letters:${JSON.parse(localStorage.getItem('user') || 'null')?.id || 'guest'}`; }
+    catch { return 'anonymous_letters:guest'; }
+}
 // Local storage helpers
 export const getHistory = () => {
-    const saved = localStorage.getItem('anonymous_letters');
-    return saved ? JSON.parse(saved) : [];
+    const saved = localStorage.getItem(historyKey());
+    try { return saved ? JSON.parse(saved) : []; } catch { return []; }
 };
 
 export const saveLetter = (letter) => {
     const letters = getHistory();
     const updated = [letter, ...letters];
-    localStorage.setItem('anonymous_letters', JSON.stringify(updated));
+    localStorage.setItem(historyKey(), JSON.stringify(updated));
     return updated;
 };
 
-// Mock async check for replies (kept for offline mode)
-export const checkForReplies = () => {
-    const letters = getHistory();
-    let hasChanges = false;
-
-    const updated = letters.map(l => {
-        if (l.status === 'sent' && (Date.now() - l.timestamp > 10000)) {
-            hasChanges = true;
-            return {
-                ...l,
-                status: 'responded',
-                reply: 'Chào con, thầy cô đã nhận được tin nhắn của con. Thầy cô sẽ gặp con để giải quyết nhé.',
-                replyer: 'Cô Lan (Tư vấn tâm lý)'
-            };
-        }
-        return l;
-    });
-
-    if (hasChanges) {
-        localStorage.setItem('anonymous_letters', JSON.stringify(updated));
-        return updated;
-    }
-    return null;
-};
+// Only server status can indicate a real response from a recipient.
+export const checkForReplies = () => null;
 
 export default {
     letterOptions,

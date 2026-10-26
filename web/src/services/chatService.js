@@ -3,6 +3,8 @@
  * Giữ logic cũ để fallback khi offline.
  */
 import { chatAPI } from '../api';
+import { API_BASE_URL } from '../api/baseUrl';
+import { authenticatedFetch } from '../api/client';
 
 // Fallback config cho offline mode
 export const chatConfig = {
@@ -126,23 +128,9 @@ export const sendChatMessageStream = async (sessionId, content, onToken, onDone,
     try {
         const token = localStorage.getItem('access_token');
 
-        // Auto-detect API URL based on current host (same logic as client.js)
-        const getApiBaseUrl = () => {
-            if (typeof window !== 'undefined') {
-                const protocol = window.location.protocol;
-                const hostname = window.location.hostname;
-                const isRealDomain = hostname.includes('.') && !/^\d+\.\d+\.\d+\.\d+$/.test(hostname);
-                if (isRealDomain) {
-                    return `${protocol}//${hostname}`;
-                }
-                return `${protocol}//${hostname}:8000`;
-            }
-            return 'http://localhost:8000';
-        };
-
         // USE V2 ENDPOINT (optimized, rule-based risk, no AI hallucination on risk)
-        const response = await fetch(
-            `${getApiBaseUrl()}/api/v1/chat/sessions/${sessionId}/messages/stream-v2`,
+        const response = await authenticatedFetch(
+            `${API_BASE_URL}/api/v1/chat/sessions/${sessionId}/messages/stream-v2`,
             {
                 method: 'POST',
                 headers: {

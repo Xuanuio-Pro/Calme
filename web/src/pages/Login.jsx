@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { motion } from 'framer-motion';
 import { authAPI, setAuthTokens, setCurrentUser } from '../api';
 
-const Login = ({ onLoginSuccess, onNavigateRegister }) => {
+const Login = ({ onLoginSuccess, onNavigateRegister, onRecovery }) => {
     const [username, setUsername] = useState('');
     const [password, setPassword] = useState('');
     const [isLoading, setIsLoading] = useState(false);
@@ -20,16 +20,13 @@ const Login = ({ onLoginSuccess, onNavigateRegister }) => {
 
         try {
 
-            console.log('🔵 Logging in...');
             const response = await authAPI.login(username, password);
-            console.log('✅ Login response:', response);
 
             const { access_token, refresh_token } = response.data;
             setAuthTokens(access_token, refresh_token);
 
             // Get user profile
             const meResponse = await authAPI.getMe();
-            console.log('✅ User profile:', meResponse);
             setCurrentUser(meResponse.data);
 
             onLoginSuccess?.(meResponse.data);
@@ -117,6 +114,10 @@ const Login = ({ onLoginSuccess, onNavigateRegister }) => {
                             )}
                         </button>
                     </form>
+                    <div className="flex flex-col gap-3 mt-5 text-sm text-[#6C7AC9]">
+                        <button onClick={() => onRecovery('forgot')}>Quên mật khẩu?</button>
+                        <button onClick={() => onRecovery('resend')}>Gửi lại email xác thực</button>
+                    </div>
 
                     <div className="mt-6 text-center">
                         <p className="text-[#363853]/60 text-sm">
