@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useContext } from 'react';
 import { NavigationContext } from '../contexts/NavigationContext';
-import { chatConfig, createChatSession, sendChatMessageStream } from '../services/chatService';
+import { chatConfig, chatErrorReply, createChatSession, sendChatMessageStream } from '../services/chatService';
 
 // BUG-004 fix: counter toàn cục để đảm bảo ID duy nhất
 let _msgIdCounter = Date.now();
@@ -25,7 +25,7 @@ const CalmiChat = ({ onBack }) => {
     useEffect(() => {
         const initSession = async () => {
             const savedSession = localStorage.getItem('calmi_session_id');
-            // Don't reuse local_ sessions - they are offline fallbacks
+            // Ignore legacy local_ ids from the removed offline fallback
             if (savedSession && !savedSession.startsWith('local_')) {
                 setSessionId(savedSession);
             } else {
@@ -38,8 +38,8 @@ const CalmiChat = ({ onBack }) => {
                     localStorage.removeItem('calmi_chat_history');
                     setMessages(chatConfig.initialMessages);
                 } catch (error) {
+                    // ensureSession() retries when the user sends a message
                     console.error('Failed to create session:', error);
-                    setSessionId('local_' + Date.now());
                 }
             }
         };
@@ -61,21 +61,20 @@ const CalmiChat = ({ onBack }) => {
         if (sessionId && !sessionId.toString().startsWith('local_')) {
             return sessionId;
         }
-        // Tạo mới
-        try {
-            const session = await createChatSession();
-            if (!session.isOffline) {
-                setSessionId(session.sessionId);
-                localStorage.setItem('calmi_session_id', session.sessionId);
-                return session.sessionId;
-            }
-        } catch (e) {
-            console.error('Cannot create session:', e);
-        }
-        // Fallback offline
-        const localId = 'local_' + Date.now();
-        setSessionId(localId);
-        return localId;
+        // Tạo mới; lỗi được handleSend hiển thị cho người dùng
+        const session = await createChatSession();
+        setSessionId(session.sessionId);
+        localStorage.setItem('calmi_session_id', session.sessionId);
+        return session.sessionId;
+    };
+
+    const showError = (aiMessageId, code) => {
+        setStreamingMessageId(null);
+        setIsTyping(false);
+        const reply = chatErrorReply(code);
+        setMessages(prev => prev.map(msg =>
+            msg.id === aiMessageId ? { ...msg, text: reply.text, actions: reply.actions } : msg
+        ));
     };
 
     const handleSend = async (text = inputText) => {
@@ -148,13 +147,7 @@ const CalmiChat = ({ onBack }) => {
                 // onError
                 (error) => {
                     console.error('Stream error:', error);
-                    setStreamingMessageId(null);
-                    setIsTyping(false); // BUG-007 fix
-                    setMessages(prev => prev.map(msg =>
-                        msg.id === aiMessageId
-                            ? { ...msg, text: 'Xin lỗi, mình gặp trục trặc. Bạn thử lại nhé! 😅' }
-                            : msg
-                    ));
+                    showError(aiMessageId, error);
                     // Nếu session không hợp lệ, xóa localStorage để lần sau tạo mới
                     if (typeof error === 'string' && error.includes('not found')) {
                         localStorage.removeItem('calmi_session_id');
@@ -163,13 +156,7 @@ const CalmiChat = ({ onBack }) => {
             );
         } catch (error) {
             console.error('Send message error:', error);
-            setStreamingMessageId(null);
-            setIsTyping(false); // BUG-007 fix
-            setMessages(prev => prev.map(msg =>
-                msg.id === aiMessageId
-                    ? { ...msg, text: 'Xin lỗi, mình gặp trục trặc. Bạn thử lại nhé! 😅' }
-                    : msg
-            ));
+            showError(aiMessageId, null);
         }
     };
 

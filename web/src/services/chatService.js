@@ -1,12 +1,12 @@
 /**
  * Chat Service - Kết nối với Module 3 Chat API.
- * Giữ logic cũ để fallback khi offline.
+ * Không có bot giả lập khi lỗi: người dùng phải biết khi Calmi AI không phản hồi.
  */
 import { chatAPI } from '../api';
 import { API_BASE_URL } from '../api/baseUrl';
 import { authenticatedFetch } from '../api/client';
 
-// Fallback config cho offline mode
+// Lời chào và gợi ý hiển thị trên giao diện chat
 export const chatConfig = {
     initialMessages: [
         {
@@ -43,62 +43,48 @@ const actionMap = {
  * Tạo session chat mới
  */
 export const createChatSession = async () => {
-    try {
-        console.log('🔵 Creating chat session...');
-        const response = await chatAPI.createSession();
-        console.log('✅ Session created:', response);
-        // Axios interceptor unwraps response.data, so response = { status_code, success, data: {...}, message }
-        const sessionData = response.data;
-        return {
-            sessionId: sessionData.session_id,
-            startedAt: sessionData.started_at,
-            status: sessionData.status,
-        };
-    } catch (error) {
-        console.error('❌ Create session error:', error.message);
-        console.error('   Full error:', error);
-        // Fallback: generate local session ID
-        return {
-            sessionId: `local_${Date.now()}`,
-            startedAt: new Date().toISOString(),
-            status: 'ACTIVE',
-            isOffline: true,
-        };
-    }
+    const response = await chatAPI.createSession();
+    // Axios interceptor unwraps response.data, so response = { status_code, success, data: {...}, message }
+    const sessionData = response.data;
+    return {
+        sessionId: sessionData.session_id,
+        startedAt: sessionData.started_at,
+        status: sessionData.status,
+    };
 };
+
+// Mã lỗi ổn định từ backend (SSE "error" / HTTP 503) -> câu hiển thị cho học sinh
+export const AI_UNAVAILABLE = 'AI_UNAVAILABLE';
+const HELP_HINT = 'Nếu bạn cần giúp ngay, hãy gọi 111 hoặc mở mục Liên hệ khẩn cấp.';
+
+export const chatErrorReply = (code) => ({
+    text: code === AI_UNAVAILABLE
+        ? `Calmi AI đang tạm ngưng nên chưa trả lời được bạn. ${HELP_HINT}`
+        : `Mình chưa kết nối được tới Calmi. Bạn kiểm tra mạng rồi thử lại nhé. ${HELP_HINT}`,
+    actions: [{ label: 'Gọi trợ giúp khẩn cấp', action: 'emergency-contacts', type: 'primary' }],
+});
 
 
 /**
  * Gửi tin nhắn và nhận phản hồi từ AI
  */
 export const sendChatMessage = async (sessionId, content) => {
-    // Nếu là session offline, dùng local logic
-    if (sessionId.toString().startsWith('local_')) {
-        return determineBotResponseLocal(content);
-    }
+    const response = await chatAPI.sendMessage(sessionId, content);
+    // Axios interceptor unwraps, so response = { status_code, success, data: {...}, message }
+    const data = response.data;
 
-    try {
-        const response = await chatAPI.sendMessage(sessionId, content);
-        // Axios interceptor unwraps, so response = { status_code, success, data: {...}, message }
-        const data = response.data;
-
-        return {
-            userMessageId: data.user_message_id,
-            aiMessageId: data.ai_message_id,
-            aiMessage: data.ai_message,
-            riskLevel: data.risk_level,
-            riskType: data.risk_type,
-            actions: (data.recommended_actions || []).map(action => ({
-                label: getActionLabel(action),
-                action: actionMap[action] || 'education',
-                type: action.includes('SOS') || action.includes('REPORT') ? 'primary' : 'secondary',
-            })),
-        };
-    } catch (error) {
-        console.error('Send message error:', error);
-        // Fallback to local logic
-        return determineBotResponseLocal(content);
-    }
+    return {
+        userMessageId: data.user_message_id,
+        aiMessageId: data.ai_message_id,
+        aiMessage: data.ai_message,
+        riskLevel: data.risk_level,
+        riskType: data.risk_type,
+        actions: (data.recommended_actions || []).map(action => ({
+            label: getActionLabel(action),
+            action: actionMap[action] || 'education',
+            type: action.includes('SOS') || action.includes('REPORT') ? 'primary' : 'secondary',
+        })),
+    };
 };
 
 
@@ -112,19 +98,6 @@ export const sendChatMessage = async (sessionId, content) => {
  * @param {function} onRiskUpdate - (Optional) Callback khi risk level được cập nhật realtime
  */
 export const sendChatMessageStream = async (sessionId, content, onToken, onDone, onError, onRiskUpdate = null, _retried = false) => {
-    // Nếu là session offline, dùng local logic
-    if (sessionId.toString().startsWith('local_')) {
-        const response = determineBotResponseLocal(content);
-        // Simulate streaming cho local response
-        const words = response.aiMessage.split(' ');
-        for (const word of words) {
-            await new Promise(resolve => setTimeout(resolve, 50));
-            onToken(word + ' ');
-        }
-        onDone(response);
-        return;
-    }
-
     try {
         const token = localStorage.getItem('access_token');
 
@@ -142,7 +115,8 @@ export const sendChatMessageStream = async (sessionId, content, onToken, onDone,
         );
 
         if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
+            onError(response.status === 503 ? AI_UNAVAILABLE : `HTTP ${response.status}`);
+            return;
         }
 
         const reader = response.body.getReader();
@@ -207,12 +181,10 @@ export const sendChatMessageStream = async (sessionId, content, onToken, onDone,
                             console.warn('⚠️ Session not found, creating new session and retrying...');
                             try {
                                 const newSession = await createChatSession();
-                                if (!newSession.isOffline) {
-                                    localStorage.setItem('calmi_session_id', newSession.sessionId);
-                                    // Retry với session mới (flag _retried=true để tránh vòng lặp)
-                                    await sendChatMessageStream(newSession.sessionId, content, onToken, onDone, onError, onRiskUpdate, true);
-                                    return;
-                                }
+                                localStorage.setItem('calmi_session_id', newSession.sessionId);
+                                // Retry với session mới (flag _retried=true để tránh vòng lặp)
+                                await sendChatMessageStream(newSession.sessionId, content, onToken, onDone, onError, onRiskUpdate, true);
+                                return;
                             } catch (retryErr) {
                                 console.error('Retry failed:', retryErr);
                             }
@@ -232,10 +204,6 @@ export const sendChatMessageStream = async (sessionId, content, onToken, onDone,
  * Lấy lịch sử tin nhắn
  */
 export const getChatHistory = async (sessionId, limit = 50) => {
-    if (sessionId.toString().startsWith('local_')) {
-        return getLocalHistory();
-    }
-
     try {
         const response = await chatAPI.getMessages(sessionId, { limit });
         // Axios interceptor unwraps, so response = { status_code, success, data: {...}, message }
@@ -257,10 +225,6 @@ export const getChatHistory = async (sessionId, limit = 50) => {
  * Kết thúc session
  */
 export const endChatSession = async (sessionId) => {
-    if (sessionId.toString().startsWith('local_')) {
-        return { success: true };
-    }
-
     try {
         await chatAPI.endSession(sessionId);
         return { success: true };
@@ -279,50 +243,6 @@ const getActionLabel = (action) => {
         'OPEN_EMOTION_DIARY': 'Nhật ký cảm xúc',
     };
     return labels[action] || action;
-};
-
-// Fallback: Local bot response (offline mode)
-const botResponses = {
-    default: {
-        text: 'Tớ hiểu cảm giác của bạn. Hãy chia sẻ thêm với tớ nhé! 👂',
-        actions: null
-    },
-    education: {
-        keywords: ['bạo lực', 'học', 'bắt nạt', 'kiến thức'],
-        text: 'Bạn đang muốn tìm hiểu về cách bảo vệ bản thân? Tớ có một số bài học rất hay cho bạn! 📚',
-        actions: [{ label: "Đến Góc học tập", action: 'education', type: 'primary' }]
-    },
-    letter: {
-        keywords: ['buồn', 'khóc', 'tâm sự', 'kín', 'bí mật', 'thư'],
-        text: 'Nếu có chuyện buồn khó nói, bạn hãy thử viết ra trong lá thư ẩn danh nhé. 💌',
-        actions: [{ label: "Viết thư ẩn danh", action: 'anonymous-letter', type: 'primary' }]
-    },
-    happy: {
-        keywords: ['vui', 'hạnh phúc'],
-        text: 'Tuyệt quá! Hãy lưu giữ khoảnh khắc vui vẻ này vào nhật ký cảm xúc nhé! 🥳',
-        actions: [{ label: "Nhật ký cảm xúc", action: 'profile', type: 'primary' }]
-    }
-};
-
-const determineBotResponseLocal = (text) => {
-    const lowerText = text.toLowerCase();
-
-    for (const key in botResponses) {
-        if (key === 'default') continue;
-        const config = botResponses[key];
-        if (config.keywords.some(k => lowerText.includes(k))) {
-            return {
-                aiMessage: config.text,
-                actions: config.actions,
-                isOffline: true,
-            };
-        }
-    }
-    return {
-        aiMessage: botResponses.default.text,
-        actions: null,
-        isOffline: true,
-    };
 };
 
 const getLocalHistory = () => {
