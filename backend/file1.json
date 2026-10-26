@@ -165,9 +165,9 @@
             ],
             "pairs": [],
             "sequence": [],
-            "sentence_template": "Bạo lực không chỉ là [tác động vật lý] mà còn là tổn thương về [tinh thần].",
+            "sentence_template": "Bạo lực không chỉ là tác động [vật lý] mà còn là tổn thương về [tinh thần].",
             "sentence_answers": [
-              "tác động vật lý",
+              "vật lý",
               "tinh thần"
             ]
           }
