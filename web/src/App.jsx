@@ -67,6 +67,21 @@ function App() {
         }
     };
 
+    // Android back button bridge for the Flutter WebView: returns true when the web handled it,
+    // false when the app should exit.
+    useEffect(() => {
+        window.calmiGoBack = () => {
+            if (recovery) { setRecovery(null); setAuthView('login'); return true; }
+            if (!user) {
+                if (authView !== 'login') { setAuthView('login'); return true; }
+                return false;
+            }
+            if (viewStack.length > 1) { setViewStack(prev => prev.slice(0, -1)); return true; }
+            return false;
+        };
+        return () => { delete window.calmiGoBack; };
+    }, [recovery, user, authView, viewStack.length]);
+
     const handleLoginSuccess = (userData) => {
         setUser(userData);
         setViewStack(['home']);
