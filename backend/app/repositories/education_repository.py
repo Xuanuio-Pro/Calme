@@ -2,7 +2,7 @@
 Repositories for Module 4 - Education.
 Data access layer for educational content and student progress.
 """
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 
 from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,12 @@ from app.models.education import (
     MinigameResult,
 )
 from app.repositories.base import BaseRepository
+
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def vn_today() -> date:
+    return datetime.now(VN_TZ).date()
 
 
 class EducationContentRepository(BaseRepository[EducationContent]):
@@ -240,11 +246,25 @@ class DailyKindMessageRepository(BaseRepository[DailyKindMessage]):
         return result.scalar_one_or_none()
     
     async def get_today(self) -> DailyKindMessage | None:
-        """Get today's message (Vietnam timezone)."""
-        # Use Vietnam timezone (GMT+7)
-        vn_tz = timezone(timedelta(hours=7))
-        today_vn = datetime.now(vn_tz).date()
-        return await self.get_by_date(today_vn)
+        """Get today's message (Vietnam timezone).
+
+        A message scheduled for today wins; otherwise rotate through the pool by day so the
+        feature keeps working after the seeded schedule runs out.
+        """
+        today_vn = vn_today()
+        scheduled = await self.get_by_date(today_vn)
+        if scheduled:
+            return scheduled
+        count = await self.session.scalar(select(func.count()).select_from(DailyKindMessage))
+        if not count:
+            return None
+        result = await self.session.execute(
+            select(DailyKindMessage)
+            .order_by(DailyKindMessage.id)
+            .offset(today_vn.toordinal() % count)
+            .limit(1)
+        )
+        return result.scalar_one_or_none()
 
 
 class DailyKindResponseRepository(BaseRepository[DailyKindResponse]):
@@ -258,11 +278,19 @@ class DailyKindResponseRepository(BaseRepository[DailyKindResponse]):
         user_id: int,
         message_id: int,
     ) -> DailyKindResponse | None:
-        """Get user's response to a message."""
+        """Get user's response to a message today (rotated messages recur on later days)."""
+        start_utc = (
+            datetime.combine(vn_today(), time.min, tzinfo=VN_TZ)
+            .astimezone(timezone.utc)
+            .replace(tzinfo=None)  # responded_at is stored as naive UTC
+        )
         result = await self.session.execute(
             select(DailyKindResponse)
             .where(DailyKindResponse.user_id == user_id)
             .where(DailyKindResponse.message_id == message_id)
+            .where(DailyKindResponse.responded_at >= start_utc)
+            .order_by(desc(DailyKindResponse.responded_at))
+            .limit(1)
         )
         return result.scalar_one_or_none()
     
