@@ -1,0 +1,68 @@
+# Local development stack: PostgreSQL + API + web.
+# Not for production: it uses a development SECRET_KEY default and plain HTTP.
+#
+#   docker compose up --build
+#   web  http://localhost:13000      api docs  http://localhost:18000/docs
+#
+# Optional variables (shell or a root .env file): OPENAI_API_KEY, API_PORT, WEB_PORT,
+# POSTGRES_PASSWORD, SECRET_KEY. Changing API_PORT or WEB_PORT requires --build
+# because the web bundle embeds the API URL at build time.
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: calmi
+      POSTGRES_USER: calmi
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-calmi_local_dev}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U calmi -d calmi"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  api:
+    build: ./backend
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: development
+      DATABASE_URL: postgresql+asyncpg://calmi:${POSTGRES_PASSWORD:-calmi_local_dev}@db:5432/calmi
+      SECRET_KEY: ${SECRET_KEY:-local-development-only-secret-key-0000}
+      PUBLIC_WEB_URL: http://localhost:${WEB_PORT:-13000}
+      CORS_ORIGINS: http://localhost:${WEB_PORT:-13000},http://127.0.0.1:${WEB_PORT:-13000}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      EMAIL_ENABLED: "false"
+      PG_URL: postgresql://calmi:${POSTGRES_PASSWORD:-calmi_local_dev}@db:5432/calmi
+    # Schema + migrations, quiz and daily messages only when empty, then the API.
+    command: >
+      sh -c "python db_init.py
+      && python db_init.py --quiz
+      && if [ \"$$(psql \"$$PG_URL\" -tAc 'select count(*) from daily_kind_messages')\" = 0 ]; then psql \"$$PG_URL\" -q -f db/seed_daily_messages.sql; fi
+      && python run.py"
+    volumes:
+      - api-storage:/app/storage
+    ports:
+      - "127.0.0.1:${API_PORT:-18000}:8000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  web:
+    build:
+      context: ./web
+      args:
+        VITE_API_BASE_URL: http://localhost:${API_PORT:-18000}
+    depends_on:
+      - api
+    ports:
+      - "127.0.0.1:${WEB_PORT:-13000}:3000"
+
+volumes:
+  db-data:
+  api-storage:

@@ -1,0 +1,10 @@
+# Each app has its own .gitignore; these cover the repository root.
+.env
+.env.*
+!.env.example
+*.zip
+*.dump
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
