@@ -33,6 +33,7 @@ except ImportError:
 
 from app.core.config import get_settings
 from app.models.chat import ChatMessage, ChatSession
+from app.services.mood_service import mood_label
 from app.services.risk_detector_service import RiskDetectionResult
 
 settings = get_settings()
@@ -193,23 +194,13 @@ class ChatbotService:
         if not mood_history:
             return "(Chưa có dữ liệu nhật ký cảm xúc)"
         
-        # Map mood values to labels
-        mood_labels = {
-            100: "😊 Vui vẻ",
-            80: "🙂 Bình thường",
-            60: "😐 Buồn bực",
-            40: "😟 Lo lắng",
-            20: "😢 Rất buồn",
-        }
-        
         lines = []
         for entry in mood_history:
             date = entry.get("mood_date", "?")
             value = entry.get("mood_value", 0)
             note = entry.get("note", "")
             
-            # Find closest mood label
-            label = mood_labels.get(value, f"({value}/100)")
+            label = mood_label(value)
             day_str = f"- {date}: {label}"
             if note:
                 day_str += f' - "{note}"'

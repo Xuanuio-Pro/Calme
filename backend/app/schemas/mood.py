@@ -6,6 +6,10 @@ from datetime import date, datetime
 
 from pydantic import BaseModel, Field
 
+# Labels the student picks in the web MoodPicker (nobul_v2-main/src/services/moodService.js).
+# AI prompts must describe moods with these exact meanings.
+MOOD_LABELS = {100: "Tuyệt vời", 80: "Vui vẻ", 60: "Bình thường", 40: "Buồn", 20: "Tức giận"}
+
 
 class MoodEntryCreate(BaseModel):
     """Request body to create/update mood entry."""

@@ -22,6 +22,7 @@ import httpx
 from openai import AsyncOpenAI
 
 from app.core.config import get_settings
+from app.services.mood_service import mood_label
 from app.models.chat import ChatMessage, ChatSession
 from app.services.risk_detector_service import RiskDetectionResult
 
@@ -150,17 +151,12 @@ class ChatbotServiceV2:
         if not mood_history:
             return "Chưa có dữ liệu"
 
-        mood_labels = {
-            100: "vui", 80: "bình thường", 60: "buồn",
-            40: "lo lắng", 20: "rất buồn"
-        }
-
         # Chỉ lấy 3 ngày gần nhất
         recent = mood_history[:3]
         parts = []
         for entry in recent:
             value = entry.get("mood_value", 60)
-            label = mood_labels.get(value, f"{value}/100")
+            label = mood_label(value)
             parts.append(label)
 
         return ", ".join(parts)

@@ -9,15 +9,39 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.mood import MoodEntry
 from app.models.user import User
 from app.repositories.mood_repository import MoodRepository
-from app.schemas.mood import MoodEntryCreate
+from app.schemas.mood import MOOD_LABELS, MoodEntryCreate
 
 # Vietnam timezone (GMT+7)
 VN_TIMEZONE = timezone(timedelta(hours=7))
+
+# Half a mood level on the 20-100 scale.
+TREND_THRESHOLD = 10
 
 
 def get_vietnam_date() -> date:
     """Get current date in Vietnam timezone."""
     return datetime.now(VN_TIMEZONE).date()
+
+
+def mood_label(value: int) -> str:
+    return MOOD_LABELS.get(value, f"{value}/100")
+
+
+def summarize_week(stats: list[dict]) -> dict:
+    """Describe get_stats() output (oldest day first) for the weekly AI summary."""
+    recorded = [s for s in stats if s.get("mood_value")]
+    values = [s["mood_value"] for s in recorded]
+    trend = "neutral"
+    if len(values) >= 4:
+        recent, older = values[-3:], values[:-3]
+        delta = sum(recent) / len(recent) - sum(older) / len(older)
+        trend = "up" if delta > TREND_THRESHOLD else "down" if delta < -TREND_THRESHOLD else "stable"
+    return {
+        "mood_text": ", ".join(f"{s['date']}: {mood_label(s['mood_value'])}" for s in recorded),
+        "average": round(sum(values) / len(values), 1) if values else 0,
+        "days_tracked": len(values),
+        "trend": trend,
+    }
 
 
 class MoodService:

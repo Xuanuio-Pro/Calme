@@ -3,12 +3,15 @@ Router for Mood Tracking - Student emotion diary.
 
 OPTIMIZED: In-memory caching for all GET endpoints.
 """
+import logging
 from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import AIUnavailableError, require_openai_configured
 from app.core.database import get_db
+from app.core.openai_client import quick_chat_completion
 from app.core.deps import get_current_user
 from app.core.cache import cache
 from app.models.user import User
@@ -20,7 +23,9 @@ from app.schemas.mood import (
     MoodStatsResponse,
     MoodStreakResponse,
 )
-from app.services.mood_service import MoodService
+from app.services.mood_service import MoodService, summarize_week
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/moods", tags=["Moods - Emotion Diary"])
 
@@ -146,42 +151,28 @@ async def get_ai_mood_summary(
     if cached_data is not None:
         return cached_data
     
-    try:
-        # Get mood data
-        stats = await service.get_stats(current_user, days=7)
-        streak = await service.get_streak(current_user)
-        
-        mood_data = stats.get("stats", [])
-        average = stats.get("average", 0)
-        streak_count = streak.get("count", 0)
-        
-        if not mood_data or average == 0:
-            result = api_response(
-                data={
-                    "summary": "Chào bạn! Calmi chưa có đủ dữ liệu cảm xúc của bạn. Hãy check-in mỗi ngày để Calmi có thể hiểu bạn hơn nhé! 💚",
-                    "emoji": "neutral",
-                    "trend": "neutral",
-                    "days_tracked": 0,
-                },
-                message="AI summary generated",
-            )
-            cache.set(cache_key, result, ttl=AI_SUMMARY_CACHE_TTL)
-            return result
-        
-        # Generate AI summary
-        from app.core.openai_client import quick_chat_completion
-        
-        mood_descriptions = {1: "rất buồn", 2: "buồn", 3: "bình thường", 4: "vui", 5: "rất vui"}
-        mood_text = ", ".join([
-            f"{d.get('date', '')}: {mood_descriptions.get(d.get('mood_value', 3), 'bình thường')}"
-            for d in mood_data if d.get('mood_value')
-        ])
-        
-        prompt = f"""Bạn là Calmi, trợ lý tâm lý cho học sinh. Hãy tạo một đoạn nhận xét ngắn (2-3 câu) về cảm xúc tuần qua của học sinh.
+    stats = await service.get_stats(current_user, days=7)
+    streak_count = (await service.get_streak(current_user)).get("count", 0)
+    week = summarize_week(stats.get("stats", []))
 
-Dữ liệu:
-- Cảm xúc 7 ngày: {mood_text}
-- Điểm trung bình: {average:.1f}/5
+    if not week["days_tracked"]:
+        result = api_response(
+            data={
+                "summary": "Chào bạn! Calmi chưa có đủ dữ liệu cảm xúc của bạn. Hãy check-in mỗi ngày để Calmi có thể hiểu bạn hơn nhé! 💚",
+                "emoji": "neutral",
+                "trend": "neutral",
+                "days_tracked": 0,
+            },
+            message="AI summary generated",
+        )
+        cache.set(cache_key, result, ttl=AI_SUMMARY_CACHE_TTL)
+        return result
+
+    prompt = f"""Bạn là Calmi, trợ lý tâm lý cho học sinh. Hãy tạo một đoạn nhận xét ngắn (2-3 câu) về cảm xúc tuần qua của học sinh.
+
+Dữ liệu (học sinh tự chọn một trong: Tức giận, Buồn, Bình thường, Vui vẻ, Tuyệt vời):
+- Cảm xúc các ngày đã ghi: {week["mood_text"]}
+- Điểm trung bình: {week["average"]:.0f}/100 (20 = Tức giận, 40 = Buồn, 60 = Bình thường, 80 = Vui vẻ, 100 = Tuyệt vời)
 - Streak check-in: {streak_count} ngày liên tục
 
 Yêu cầu:
@@ -191,50 +182,29 @@ Yêu cầu:
 - Nếu mood cao: chúc mừng và khuyến khích duy trì
 - Viết như đang nói chuyện với học sinh"""
 
+    try:
+        require_openai_configured()
         ai_summary = await quick_chat_completion(
             messages=[{"role": "user", "content": prompt}],
             max_tokens=150,
         )
-        
-        # Determine trend
-        if len(mood_data) >= 3:
-            recent_avg = sum(d.get("mood_value", 0) for d in mood_data[:3] if d.get("mood_value")) / 3
-            older_avg = sum(d.get("mood_value", 0) for d in mood_data[3:] if d.get("mood_value")) / max(1, len([d for d in mood_data[3:] if d.get("mood_value")]))
-            if recent_avg > older_avg + 0.3:
-                trend = "up"
-                emoji = "up"
-            elif recent_avg < older_avg - 0.3:
-                trend = "down"
-                emoji = "down"
-            else:
-                trend = "stable"
-                emoji = "stable"
-        else:
-            trend = "neutral"
-            emoji = "neutral"
-        
-        result = api_response(
-            data={
-                "summary": ai_summary.strip(),
-                "emoji": emoji,
-                "trend": trend,
-                "average": round(average, 1),
-                "days_tracked": len([d for d in mood_data if d.get("mood_value")]),
-                "streak": streak_count,
-            },
-            message="AI summary generated",
-        )
-        cache.set(cache_key, result, ttl=AI_SUMMARY_CACHE_TTL)
-        return result
-        
-    except Exception as e:
-        print(f"AI Summary error: {e}")
-        return api_response(
-            data={
-                "summary": "Calmi thấy bạn đang cố gắng mỗi ngày. Tiếp tục check-in để Calmi hiểu bạn hơn nhé! 💚",
-                "emoji": "neutral",
-                "trend": "neutral",
-                "days_tracked": 0,
-            },
-            message="Default summary",
-        )
+    except AIUnavailableError:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "AI_UNAVAILABLE")
+    except Exception:
+        # Do not show a canned sentence as if the AI had read the student's week
+        logger.exception("AI mood summary failed for user %s", current_user.id)
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "AI_UNAVAILABLE")
+
+    result = api_response(
+        data={
+            "summary": ai_summary.strip(),
+            "emoji": week["trend"],
+            "trend": week["trend"],
+            "average": week["average"],
+            "days_tracked": week["days_tracked"],
+            "streak": streak_count,
+        },
+        message="AI summary generated",
+    )
+    cache.set(cache_key, result, ttl=AI_SUMMARY_CACHE_TTL)
+    return result
