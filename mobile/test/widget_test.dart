@@ -1,30 +1,33 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
-import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:calmi/link_policy.dart';
 import 'package:calmi/main.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  final home = Uri.parse('https://app.calmi.vn/');
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+  test('same origin stays inside the app', () {
+    expect(decideLink(Uri.parse('https://app.calmi.vn/#auth=reset&token=x'), home), LinkAction.stayInApp);
+    expect(decideLink(Uri.parse('about:blank'), home), LinkAction.stayInApp);
+  });
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+  test('phone, mail and other sites open in system apps', () {
+    expect(decideLink(Uri.parse('tel:111'), home), LinkAction.openExternally);
+    expect(decideLink(Uri.parse('mailto:hotro@calmi.vn'), home), LinkAction.openExternally);
+    expect(decideLink(Uri.parse('https://evil.example/login'), home), LinkAction.openExternally);
+    // Same host on another port or scheme is a different origin.
+    expect(decideLink(Uri.parse('http://app.calmi.vn/'), home), LinkAction.openExternally);
+    expect(decideLink(Uri.parse('https://app.calmi.vn:8443/'), home), LinkAction.openExternally);
+  });
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+  test('unknown schemes are blocked', () {
+    expect(decideLink(Uri.parse('intent://scan/#Intent;scheme=zxing;end'), home), LinkAction.block);
+    expect(decideLink(Uri.parse('javascript:alert(1)'), home), LinkAction.block);
+    expect(decideLink(Uri.parse('file:///sdcard/a.html'), home), LinkAction.block);
+  });
+
+  testWidgets('build without APP_WEB_URL shows a configuration error', (tester) async {
+    await tester.pumpWidget(const MyApp(webUrl: ''));
+    expect(find.text('Thiếu cấu hình'), findsOneWidget);
   });
 }
