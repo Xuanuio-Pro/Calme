@@ -9,17 +9,13 @@ import { quizAPI } from '../api/quiz';
  * @returns {{ levels: Array, totalLevels: number }}
  */
 export const getLevelMap = async () => {
-    try {
-        const response = await quizAPI.getLevelMap();
-        const levels = response.data?.levels || [];
-        return {
-            levels,
-            totalLevels: levels.length,
-        };
-    } catch (error) {
-        console.error('Quiz getLevelMap error:', error);
-        return { levels: [], totalLevels: 0 };
-    }
+    // Errors propagate: an empty map would look like "no quizzes" instead of a failure
+    const response = await quizAPI.getLevelMap();
+    const levels = response.data?.levels || [];
+    return {
+        levels,
+        totalLevels: levels.length,
+    };
 };
 
 /**
@@ -64,19 +60,8 @@ export const submitQuiz = async (levelId, answers, durationSeconds) => {
  * Lấy tổng quan tiến độ
  */
 export const getProgress = async () => {
-    try {
-        const response = await quizAPI.getProgress();
-        return response.data;
-    } catch (error) {
-        console.error('Quiz getProgress error:', error);
-        return {
-            total_levels: 0,
-            completed_levels: 0,
-            total_stars: 0,
-            max_possible_stars: 0,
-            completion_percent: 0,
-        };
-    }
+    const response = await quizAPI.getProgress();
+    return response.data;
 };
 
 export default {

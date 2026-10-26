@@ -453,6 +453,8 @@ const QuizPlay = ({ levelData, onSubmit, onBack }) => {
     const [currentAnswer, setCurrentAnswer] = useState(null);
     const [isChecked, setIsChecked] = useState(false);
     const [correctAnswerData, setCorrectAnswerData] = useState(null);
+    const [submitting, setSubmitting] = useState(false);
+    const [submitError, setSubmitError] = useState(null);
     const startTime = useRef(Date.now());
 
     const questions = levelData.questions || [];
@@ -521,8 +523,18 @@ const QuizPlay = ({ levelData, onSubmit, onBack }) => {
                 question_id: qid,
                 answer,
             }));
-            onSubmit(answerList, duration);
+            submitAnswers(answerList, duration);
         }
+    };
+
+    const submitAnswers = async (answerList, duration) => {
+        if (submitting) return;
+        setSubmitting(true);
+        setSubmitError(null);
+        const result = await onSubmit(answerList, duration);
+        setSubmitting(false);
+        // Answers stay in state, so pressing the button again resubmits them
+        if (!result?.success) setSubmitError('Chưa nộp được bài. Bạn kiểm tra mạng rồi bấm lại nhé.');
     };
 
     // Render multiple choice
@@ -652,11 +664,15 @@ const QuizPlay = ({ levelData, onSubmit, onBack }) => {
                         initial={{ opacity: 0, y: 16 }}
                         animate={{ opacity: 1, y: 0 }}
                     >
+                        {submitError && (
+                            <p role="alert" className="mb-3 text-sm font-medium text-red-500 text-center">{submitError}</p>
+                        )}
                         <button
                             onClick={handleNext}
-                            className="w-full py-4 bg-[#363853] text-white rounded-2xl font-bold shadow-lg active:scale-95 transition-transform"
+                            disabled={submitting}
+                            className="w-full py-4 bg-[#363853] text-white rounded-2xl font-bold shadow-lg active:scale-95 transition-transform disabled:opacity-60"
                         >
-                            {currentIdx < total - 1 ? 'Câu tiếp theo →' : 'Xem kết quả'}
+                            {currentIdx < total - 1 ? 'Câu tiếp theo →' : (submitting ? 'Đang nộp bài...' : 'Xem kết quả')}
                         </button>
                     </motion.div>
                 )}
@@ -754,13 +770,21 @@ const QuizMap = ({ onBack }) => {
     const [selectedLevel, setSelectedLevel] = useState(null);
     const [levelData, setLevelData] = useState(null);
     const [quizResult, setQuizResult] = useState(null);
+    const [loadError, setLoadError] = useState(null);
 
     const loadData = useCallback(async () => {
         setLoading(true);
-        const [mapData, progressData] = await Promise.all([getLevelMap(), getProgress()]);
-        setLevels(mapData.levels);
-        setProgress(progressData);
-        setLoading(false);
+        setLoadError(null);
+        try {
+            const [mapData, progressData] = await Promise.all([getLevelMap(), getProgress()]);
+            setLevels(mapData.levels);
+            setProgress(progressData);
+        } catch (err) {
+            console.error('Load quiz map error:', err);
+            setLoadError('Chưa tải được bài quiz. Bạn kiểm tra mạng rồi thử lại nhé.');
+        } finally {
+            setLoading(false);
+        }
     }, []);
 
     useEffect(() => { loadData(); }, [loadData]);
@@ -771,10 +795,14 @@ const QuizMap = ({ onBack }) => {
         setLevelLoading(true);
         setSelectedLevel(level); // Set sớm để spinner hiển thị đúng node
         try {
+            setLoadError(null);
             const detail = await getLevelDetail(level.id);
             setLevelData(detail);
             setView('play');
-        } catch (err) { console.error('Load level error:', err); }
+        } catch (err) {
+            console.error('Load level error:', err);
+            setLoadError('Chưa mở được level này. Bạn thử lại nhé.');
+        }
         finally { setLevelLoading(false); }
     };
 
@@ -784,6 +812,7 @@ const QuizMap = ({ onBack }) => {
             setQuizResult(result);
             setView('result');
         }
+        return result;
     };
 
     const handleRetry = async () => {
@@ -841,6 +870,14 @@ const QuizMap = ({ onBack }) => {
                             </div>
                         )}
                         <div className="flex-1 overflow-y-auto px-6 pb-32 scrollbar-hide relative z-10">
+                            {loadError && (
+                                <div role="alert" className="mb-4 bg-white rounded-2xl p-4 text-center shadow-sm">
+                                    <p className="text-sm text-red-500 mb-3">{loadError}</p>
+                                    <button onClick={loadData} className="px-5 py-2 rounded-xl bg-[#363853] text-white text-sm font-bold active:scale-95 transition-transform">
+                                        Thử lại
+                                    </button>
+                                </div>
+                            )}
                             {loading ? (
                                 <div className="flex items-center justify-center h-40">
                                     <div className="w-10 h-10 border-4 border-[#9BA0E8] border-t-transparent rounded-full animate-spin" />
