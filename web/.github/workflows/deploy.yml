@@ -1,0 +1,203 @@
+name: Deploy Frontend to Development
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  workflow_dispatch:
+
+jobs:
+  deploy-dev:
+    name: Deploy Frontend to Development Server
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create deployment package
+        run: |
+          # Tạo file zip của toàn bộ dự án
+          zip -r frontend-deploy.zip . -x '*.git*' -x 'node_modules/*' -x 'dist/*'
+          
+      - name: Setup SSH
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.DEV_SSH_PRIVATE_KEY }}
+
+      - name: Deploy to Dev Server
+        env:
+          DEV_HOST: ${{ secrets.DEV_HOST }}
+          DEV_USER: ${{ secrets.DEV_USER }}
+          DEV_FRONTEND_PATH: ${{ secrets.DEV_FRONTEND_PATH }}
+        run: |
+          # Upload file zip lên server
+          scp -o StrictHostKeyChecking=no frontend-deploy.zip $DEV_USER@$DEV_HOST:/tmp/frontend-deploy.zip
+          
+          # SSH vào server và thực hiện deploy
+          ssh -o StrictHostKeyChecking=no $DEV_USER@$DEV_HOST "export DEV_FRONTEND_PATH='$DEV_FRONTEND_PATH' && bash -s" << 'ENDSSH'
+            set -e
+            
+            # Lưu đường dẫn thư mục dự án
+            PROJECT_DIR="$DEV_FRONTEND_PATH"
+            PARENT_DIR="$(dirname "$PROJECT_DIR")"
+            
+            echo "📂 Frontend directory: $PROJECT_DIR"
+            echo "📂 Parent directory: $PARENT_DIR"
+            
+            # Backup .env_fe từ parent directory nếu có
+            if [ -f "$PARENT_DIR/.env_fe" ]; then
+              echo "✅ Found .env_fe in parent directory"
+              cp "$PARENT_DIR/.env_fe" /tmp/backup-frontend.env
+            elif [ -f "$PROJECT_DIR/.env" ]; then
+              echo "✅ Found .env in project directory"
+              cp "$PROJECT_DIR/.env" /tmp/backup-frontend.env
+            else
+              echo "⚠️  No .env file found, will use .env.example"
+            fi
+            
+            # Stop và xóa containers hiện tại
+            if [ -d "$PROJECT_DIR" ]; then
+              echo "🛑 Stopping existing containers..."
+              cd "$PROJECT_DIR"
+              docker compose down || true
+              cd ..
+              
+              echo "🗑️  Removing old project directory..."
+              rm -rf "$PROJECT_DIR"
+            fi
+            
+            # Tạo lại thư mục và giải nén
+            echo "📦 Creating project directory and extracting files..."
+            mkdir -p "$PROJECT_DIR"
+            unzip -q /tmp/frontend-deploy.zip -d "$PROJECT_DIR"
+            
+            # Copy .env vào thư mục dự án
+            if [ -f /tmp/backup-frontend.env ]; then
+              echo "📋 Copying .env to project directory..."
+              cp /tmp/backup-frontend.env "$PROJECT_DIR/.env"
+            elif [ -f "$PROJECT_DIR/.env.example" ]; then
+              echo "📋 Using .env.example as template..."
+              cp "$PROJECT_DIR/.env.example" "$PROJECT_DIR/.env"
+            fi
+            
+            # Build và chạy Docker containers
+            echo "🐳 Building and starting Docker containers..."
+            cd "$PROJECT_DIR"
+            docker compose down || true
+            docker compose up -d --build
+            
+            # Cleanup
+            rm -f /tmp/frontend-deploy.zip /tmp/backup-frontend.env
+            
+            echo "✅ Frontend deployment completed!"
+            docker compose ps
+          ENDSSH
+
+      - name: Health Check
+        env:
+          DEV_HOST: ${{ secrets.DEV_HOST }}
+          DEV_USER: ${{ secrets.DEV_USER }}
+          DEV_FRONTEND_PATH: ${{ secrets.DEV_FRONTEND_PATH }}
+          DEV_DOMAIN: ${{ secrets.DEV_DOMAIN }}
+        run: |
+          echo "⏳ Waiting for frontend to start..."
+          sleep 30
+          
+          echo "======================================"
+          echo "🏥 Running Frontend Health Check..."
+          echo "======================================"
+          
+          FRONTEND_STATUS="FAILED"
+          
+          # Check Frontend từ bên trong server
+          echo ""
+          echo "🌐 Checking Frontend on localhost:3000..."
+          FRONTEND_CHECK=$(ssh -o StrictHostKeyChecking=no $DEV_USER@$DEV_HOST "bash -s" << 'FRONTENDCHECK'
+            if curl -f -s http://localhost:3000 > /dev/null 2>&1; then
+              echo "FRONTEND_OK"
+            else
+              echo "FRONTEND_FAILED"
+            fi
+          FRONTENDCHECK
+          )
+          
+          if [[ "$FRONTEND_CHECK" == *"FRONTEND_OK"* ]]; then
+            echo "   ✅ Frontend is accessible on localhost:3000"
+            FRONTEND_STATUS="OK"
+          else
+            echo "   ⚠️  Frontend not accessible on localhost:3000 (checking domain...)"
+          fi
+          
+          # Check qua domain (this is the most important check!)
+          DOMAIN_STATUS="SKIPPED"
+          if [ -n "$DEV_DOMAIN" ]; then
+            echo ""
+            echo "🌍 Checking Frontend via domain..."
+            if curl -f -s -k https://$DEV_DOMAIN > /dev/null 2>&1 || curl -f -s http://$DEV_DOMAIN > /dev/null 2>&1; then
+              echo "   ✅ Frontend is accessible via $DEV_DOMAIN"
+              DOMAIN_STATUS="OK"
+              # Domain OK means deployment is successful!
+              FRONTEND_STATUS="OK"
+            else
+              echo "   ❌ Frontend not accessible via domain"
+              DOMAIN_STATUS="FAILED"
+            fi
+          fi
+          
+          # Check container health
+          echo ""
+          echo "🐳 Checking Frontend Container..."
+          CONTAINER_CHECK=$(ssh -o StrictHostKeyChecking=no $DEV_USER@$DEV_HOST "export DEV_FRONTEND_PATH='$DEV_FRONTEND_PATH' && bash -s" << 'CONTAINERCHECK'
+            cd "$DEV_FRONTEND_PATH"
+            CONTAINER_STATUS=$(docker compose ps frontend --format json | grep -o '"Health":"[^"]*"' | cut -d'"' -f4)
+            if [ "$CONTAINER_STATUS" = "healthy" ] || [ -z "$CONTAINER_STATUS" ]; then
+              echo "CONTAINER_OK"
+            else
+              echo "CONTAINER_FAILED: Status is $CONTAINER_STATUS"
+            fi
+          CONTAINERCHECK
+          )
+          
+          if [[ "$CONTAINER_CHECK" == *"CONTAINER_OK"* ]]; then
+            echo "   ✅ Frontend container is healthy"
+            CONTAINER_STATUS="OK"
+          else
+            echo "   ⚠️  Frontend container status: $CONTAINER_CHECK"
+            CONTAINER_STATUS="WARNING"
+          fi
+          
+          echo ""
+          echo "======================================"
+          echo "📊 Health Check Summary:"
+          echo "======================================"
+          echo "Localhost:3000: $FRONTEND_CHECK"
+          echo "Domain:         $DOMAIN_STATUS"
+          echo "Container:      $CONTAINER_STATUS"
+          echo "--------------------------------------"
+          echo "Overall:        $FRONTEND_STATUS"
+          echo "======================================"
+          
+          if [[ "$FRONTEND_STATUS" == "FAILED" ]]; then
+            echo ""
+            echo "❌ Frontend is not healthy!"
+            exit 1
+          fi
+          
+          echo ""
+          echo "✅ Frontend is healthy!"
+
+      - name: Notify Success
+        if: success()
+        run: |
+          echo "======================================"
+          echo "✅ Frontend deployment successful!"
+          echo "======================================"
+
+      - name: Notify Failure
+        if: failure()
+        run: |
+          echo "======================================"
+          echo "❌ Frontend deployment failed!"
+          echo "======================================"
