@@ -17,7 +17,7 @@ export function clearSession() {
         if (key?.startsWith('anonymous_letters:')) privateKeys.push(key);
     }
     privateKeys.forEach(key => localStorage.removeItem(key));
-    for (const key of ['access_token', 'refresh_token', 'user', 'calmi_session_id', 'calmi_chat_history', 'calmi_letters', 'anonymous_letters']) {
+    for (const key of ['access_token', 'refresh_token', 'user', 'calmi_session_id', 'calmi_chat_history', 'calmi_letters', 'anonymous_letters', 'user_moods']) {
         localStorage.removeItem(key);
     }
     window.dispatchEvent(new Event('calmi:session-ended'));

@@ -27,15 +27,9 @@ const AIMoodSummary = ({ variant = 'full' }) => {
             const result = await moodsAPI.getAISummary();
             setData(result.data);
         } catch (err) {
+            // No canned text: it would read as Calmi's assessment of the student's week
             console.error('Load AI summary error:', err);
             setError(true);
-            // Fallback data
-            setData({
-                summary: "Calmi đang tìm hiểu về bạn. Hãy check-in mỗi ngày nhé! 💚",
-                emoji: "neutral",
-                trend: "neutral",
-                days_tracked: 0,
-            });
         }
 
         setLoading(false);
@@ -54,7 +48,7 @@ const AIMoodSummary = ({ variant = 'full' }) => {
         );
     }
 
-    if (!data) return null;
+    if (error || !data) return null;
 
     const trendColors = {
         up: 'from-[#A7F3D0] to-[#6EE7B7]',

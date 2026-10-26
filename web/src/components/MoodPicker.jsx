@@ -15,12 +15,26 @@ const MoodPicker = ({ isOpen, onClose, onSave }) => {
         setSelectedMood(mood);
     };
 
-    const handleFinish = () => {
-        onSave({
-            value: selectedMood.value,
-            note: selectedMood.label,
-            survey: surveyData
-        });
+    const [isSaving, setIsSaving] = useState(false);
+    const [saveError, setSaveError] = useState(null);
+
+    const handleFinish = async () => {
+        setIsSaving(true);
+        setSaveError(null);
+        try {
+            await onSave({
+                value: selectedMood.value,
+                label: selectedMood.label,
+                survey: surveyData
+            });
+        } catch (error) {
+            // Keep the answers so the student can retry
+            console.error('Save mood failed:', error);
+            setSaveError('Chưa lưu được cảm xúc. Bạn kiểm tra mạng rồi thử lại nhé.');
+            return;
+        } finally {
+            setIsSaving(false);
+        }
         // Reset local state after save
         setSurveyStep(0);
         setSurveyData({ reason: '', company: '', sleep: '' });
@@ -116,11 +130,15 @@ const MoodPicker = ({ isOpen, onClose, onSave }) => {
                                     </div>
                                 </div>
 
+                                {saveError && (
+                                    <p role="alert" className="mt-4 text-sm font-medium text-red-500 text-center">{saveError}</p>
+                                )}
                                 <button
                                     onClick={handleFinish}
-                                    className="mt-6 w-full py-4 bg-[#FF7D99] text-white rounded-2xl font-bold text-lg shadow-lg shadow-pink-200 active:scale-95 transition-transform hover:shadow-pink-300"
+                                    disabled={isSaving}
+                                    className="mt-6 w-full py-4 bg-[#FF7D99] text-white rounded-2xl font-bold text-lg shadow-lg shadow-pink-200 active:scale-95 transition-transform hover:shadow-pink-300 disabled:opacity-60"
                                 >
-                                    Hoàn thành
+                                    {isSaving ? 'Đang lưu...' : 'Hoàn thành'}
                                 </button>
                             </div>
                         )}
