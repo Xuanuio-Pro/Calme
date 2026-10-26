@@ -63,7 +63,7 @@ NHIỆM VỤ CỦA BẠN:
    - Ngôn ngữ thân thiện, đồng cảm
    - Động viên tinh thần
    - Hướng dẫn hành động an toàn
-   
+
 4. Đưa ra hướng dẫn cho TỔ CHỨC/CƠ QUAN TIẾP NHẬN (receiver_guidance):
    - Đây là hướng dẫn gửi qua EMAIL cho tổ chức hỗ trợ, CÔNG AN, hoặc CƠ QUAN BẢO VỆ TRẺ EM
    - KHÔNG phải lời khuyên cho học sinh
@@ -94,10 +94,10 @@ class ReportAIService:
     """
     Service for AI-based report analysis.
     Supports multimodal input (text + images).
-    
+
     OPTIMIZED: Uses shared AsyncOpenAI client with connection pooling.
     """
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
         self.report_repo = ReportRepository(session)
@@ -106,8 +106,8 @@ class ReportAIService:
         self.model_name = settings.OPENAI_MODEL
         # OPTIMIZED: Use shared client with connection pooling
         from app.core.openai_client import get_async_openai_client
-        self.client = get_async_openai_client()
-    
+        self.client = get_async_openai_client() if settings.OPENAI_API_KEY else None
+
     def _encode_image_to_base64(self, file_path: str) -> str | None:
         """Encode image file to base64 string."""
         path = Path(file_path)
@@ -118,7 +118,7 @@ class ReportAIService:
                 return base64.b64encode(f.read()).decode("utf-8")
         except Exception:
             return None
-    
+
     def _get_mime_type(self, file_path: str) -> str:
         """Get MIME type from file extension."""
         ext = Path(file_path).suffix.lower()
@@ -130,7 +130,7 @@ class ReportAIService:
             ".webp": "image/webp",
         }
         return mime_map.get(ext, "image/jpeg")
-    
+
     async def analyze_report(
         self,
         report: Report,
@@ -138,28 +138,28 @@ class ReportAIService:
     ) -> AIAnalysisResult:
         """
         Analyze a report with optional images.
-        
+
         Args:
             report: Report to analyze
             image_paths: List of image file paths for vision analysis
         """
         incident_type_name = report.incident_type.name if report.incident_type else "Không xác định"
         location = report.location_text or "Không xác định"
-        
+
         prompt = ANALYSIS_PROMPT.format(
             content=report.content,
             incident_type=incident_type_name,
             location=location,
         )
-        
+
         # Prepare messages
         messages = [
             {"role": "system", "content": "Bạn là chuyên gia tâm lý học đường. Phân tích báo cáo và hình ảnh bằng chứng (nếu có), trả lời JSON."},
         ]
-        
+
         user_content = []
         user_content.append({"type": "text", "text": prompt})
-        
+
         # Add images if provided
         if image_paths:
             for img_path in image_paths[:3]:  # Max 3 images
@@ -172,9 +172,9 @@ class ReportAIService:
                             "url": f"data:{mime_type};base64,{base64_img}"
                         }
                     })
-        
+
         messages.append({"role": "user", "content": user_content})
-        
+
         try:
             # OPTIMIZED: Use async client for non-blocking
             response = await self.client.chat.completions.create(
@@ -191,22 +191,22 @@ class ReportAIService:
             # Fallback for error handling
             print(f"[ReportAI] Analysis Error: {e}")
             result = {}
-        
+
         severity_level = result.get("severity_level", "LOW")
         risk_type = result.get("risk_type", "OTHER")
         guidance = result.get("guidance", "• Cảm ơn con đã dũng cảm báo cáo\n• Hãy nói chuyện với thầy cô hoặc bố mẹ về điều này\n• Chúng mình sẽ hỗ trợ con")
         receiver_guidance = result.get("receiver_guidance", "• Gặp học sinh để thể hiện sự quan tâm\n• Thu thập thêm thông tin chi tiết\n• Theo dõi tình hình")
-        
+
         if severity_level not in ["LOW", "MEDIUM", "HIGH", "EMERGENCY"]:
             severity_level = "LOW"
-        
+
         raw_result = {
             "analyzed_at": datetime.utcnow().isoformat(),
             "model": self.model_name,
             "response": result,
             "images_count": len(image_paths) if image_paths else 0,
         }
-        
+
         return AIAnalysisResult(
             severity_level=severity_level,
             risk_type=risk_type,
@@ -215,11 +215,16 @@ class ReportAIService:
             raw_result=raw_result,
             model_name=self.model_name,
         )
-    
+
     async def analyze_and_save(self, report: Report) -> AIAnalysisResult:
         """Analyze report (with attachments) and save results to database."""
+        if self.client is None:
+            return AIAnalysisResult("LOW", None,
+                "Bao cao da duoc luu. Chua co danh gia AI; can nguoi tiep nhan xem xet.",
+                "Chua danh gia muc do rui ro tu dong; vui long xem xet bao cao.",
+                {"status": "NOT_CONFIGURED"}, "disabled")
         report_id = report.id # Cache ID prevent expiration issue after commit
-        
+
         # Get image attachments
         image_paths = []
         attachments = await self.attach_repo.list_by_report(report_id)
@@ -228,9 +233,9 @@ class ReportAIService:
                 file_path = att.file.anonymized_path or att.file.storage_path
                 if file_path:
                     image_paths.append(file_path)
-        
+
         result = await self.analyze_report(report, image_paths)
-        
+
         await self.analysis_repo.create({
             "report_id": report_id,
             "model_name": result.model_name,
@@ -239,11 +244,11 @@ class ReportAIService:
             "guidance": result.guidance,
             "raw_result": result.raw_result,
         })
-        
+
         await self.report_repo.update_ai_result(
             report_id,
             result.severity_level,
             result.guidance,
         )
-        
+
         return result

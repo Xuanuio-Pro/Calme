@@ -1,6 +1,7 @@
 # Environment variables
 .env
-.env.local
+.env.*
+!.env.example
 
 # Python
 __pycache__/
@@ -58,4 +59,5 @@ htmlcov/
 .tox/
 
 # Docker
-.dockerignore
+# Keep .dockerignore under version control.
+.local-backups/

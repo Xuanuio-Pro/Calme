@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload, selectinload
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
@@ -72,18 +73,12 @@ class StatsResponse(BaseModel):
 # ==========================================
 async def get_user_organization_id(user: User, db: AsyncSession) -> int | None:
     """Get the support organization ID associated with this user."""
-    # For now, we match by email domain or explicit link
-    # In production, you'd have a user_support_org_id column or junction table
-    
-    # Simple approach: get the first active organization
-    # TODO: Add proper user-organization linking
-    result = await db.execute(
-        select(SupportOrganization.id)
-        .where(SupportOrganization.is_active == True)
-        .limit(1)
-    )
-    org = result.scalar_one_or_none()
-    return org
+    if user.support_org_id is None:
+        return None
+    return await db.scalar(select(SupportOrganization.id).where(
+        SupportOrganization.id == user.support_org_id,
+        SupportOrganization.is_active.is_(True),
+    ))
 
 
 # ==========================================
@@ -107,10 +102,10 @@ async def list_reports(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User not associated with any organization"
         )
-    
+
     # Build query for reports destined to this organization
     query = (
-        select(Report)
+        select(Report).options(raiseload("*"), selectinload(Report.incident_type))
         .join(ReportDestination, Report.id == ReportDestination.report_id)
         .where(
             and_(
@@ -119,23 +114,23 @@ async def list_reports(
             )
         )
     )
-    
+
     # Apply filters
     if status_filter:
         query = query.where(Report.status == status_filter)
     if severity:
         query = query.where(Report.severity_level == severity)
-    
+
     # Get total count
     count_query = select(func.count()).select_from(query.subquery())
     total_result = await db.execute(count_query)
     total = total_result.scalar() or 0
-    
+
     # Get paginated results
     query = query.order_by(Report.submitted_at.desc()).offset(offset).limit(limit)
     result = await db.execute(query)
     reports = result.scalars().all()
-    
+
     # Format response
     items = []
     for r in reports:
@@ -143,7 +138,7 @@ async def list_reports(
         incident_name = None
         if r.incident_type:
             incident_name = r.incident_type.name
-        
+
         items.append(ReportListItem(
             id=r.id,
             incident_type_id=r.incident_type_id,
@@ -155,7 +150,7 @@ async def list_reports(
             submitted_at=r.submitted_at,
             location_text=r.location_text,
         ))
-    
+
     return api_list_response(
         data=[item.model_dump() for item in items],
         total=total,
@@ -178,10 +173,10 @@ async def get_report_detail(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User not associated with any organization"
         )
-    
+
     # Verify report belongs to this organization
     query = (
-        select(Report)
+        select(Report).options(raiseload("*"), selectinload(Report.incident_type))
         .join(ReportDestination, Report.id == ReportDestination.report_id)
         .where(
             and_(
@@ -192,14 +187,14 @@ async def get_report_detail(
         )
     )
     result = await db.execute(query)
-    report = result.scalar_one_or_none()
-    
+    report = result.unique().scalar_one_or_none()
+
     if not report:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Report not found or not accessible"
         )
-    
+
     # Get status history
     history_query = (
         select(ReportStatusHistory)
@@ -208,7 +203,7 @@ async def get_report_detail(
     )
     history_result = await db.execute(history_query)
     history = history_result.scalars().all()
-    
+
     history_items = [
         {
             "from_status": h.from_status,
@@ -218,12 +213,12 @@ async def get_report_detail(
         }
         for h in history
     ]
-    
+
     # Get incident type name
     incident_name = None
     if report.incident_type:
         incident_name = report.incident_type.name
-    
+
     detail = ReportDetail(
         id=report.id,
         incident_type_id=report.incident_type_id,
@@ -238,7 +233,7 @@ async def get_report_detail(
         created_at=report.created_at,
         status_history=history_items,
     )
-    
+
     return api_response(
         data=detail.model_dump(),
         message="Chi tiet bao cao"
@@ -261,10 +256,10 @@ async def update_report_status(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User not associated with any organization"
         )
-    
+
     # Verify report belongs to this organization
     query = (
-        select(Report)
+        select(Report).options(raiseload("*"), selectinload(Report.incident_type))
         .join(ReportDestination, Report.id == ReportDestination.report_id)
         .where(
             and_(
@@ -275,15 +270,18 @@ async def update_report_status(
         )
     )
     result = await db.execute(query)
-    report = result.scalar_one_or_none()
-    
+    report = result.unique().scalar_one_or_none()
+
     if not report:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Report not found or not accessible"
         )
-    
+
     # Create status history entry
+    from app.services.report_service import STATUS_TRANSITIONS
+    if request.status not in STATUS_TRANSITIONS.get(report.status, []):
+        raise HTTPException(400, "Chuyen trang thai bao cao khong hop le")
     old_status = report.status
     history_entry = ReportStatusHistory(
         report_id=report_id,
@@ -293,13 +291,13 @@ async def update_report_status(
         note=request.note,
     )
     db.add(history_entry)
-    
+
     # Update report status
     report.status = request.status
     report.updated_at = datetime.utcnow()
-    
+
     await db.commit()
-    
+
     return api_response(
         data={
             "report_id": report_id,
@@ -324,10 +322,10 @@ async def get_organization_stats(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User not associated with any organization"
         )
-    
+
     # Base query for reports belonging to this org
     base_query = (
-        select(Report)
+        select(Report).options(raiseload("*"), selectinload(Report.incident_type))
         .join(ReportDestination, Report.id == ReportDestination.report_id)
         .where(
             and_(
@@ -336,13 +334,13 @@ async def get_organization_stats(
             )
         )
     )
-    
+
     # Total reports
     total_result = await db.execute(
         select(func.count()).select_from(base_query.subquery())
     )
     total = total_result.scalar() or 0
-    
+
     # Count by status
     status_counts = {}
     for status_val in ["NEW", "IN_PROGRESS", "RESOLVED", "CLOSED"]:
@@ -352,7 +350,7 @@ async def get_organization_stats(
             )
         )
         status_counts[status_val.lower()] = count_result.scalar() or 0
-    
+
     # Count by severity
     severity_counts = {}
     for sev in ["LOW", "MEDIUM", "HIGH", "EMERGENCY"]:
@@ -362,7 +360,7 @@ async def get_organization_stats(
             )
         )
         severity_counts[sev.lower()] = count_result.scalar() or 0
-    
+
     # Recent activity (last 5 status changes)
     activity_query = (
         select(ReportStatusHistory)
@@ -374,7 +372,7 @@ async def get_organization_stats(
     )
     activity_result = await db.execute(activity_query)
     activities = activity_result.scalars().all()
-    
+
     recent_activity = [
         {
             "report_id": a.report_id,
@@ -384,7 +382,7 @@ async def get_organization_stats(
         }
         for a in activities
     ]
-    
+
     stats = StatsResponse(
         total_reports=total,
         new_reports=status_counts.get("new", 0),
@@ -393,7 +391,7 @@ async def get_organization_stats(
         by_severity=severity_counts,
         recent_activity=recent_activity,
     )
-    
+
     return api_response(
         data=stats.model_dump(),
         message="Thong ke to chuc"

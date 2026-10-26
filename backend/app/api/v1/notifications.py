@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
+from app.models.user import User
+from app.core.authorization import require_admin, require_school, require_user_access, role_code, validate_user_assignment
+
 from app.schemas.common import api_error, api_list_response, api_response
 from app.schemas.notification import (
     NotificationCreate,
@@ -30,8 +34,11 @@ async def list_user_notifications(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay danh sach thong bao cua nguoi dung."""
+    if user_id != actor.id:
+        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
     notifications = await service.list_user_notifications(user_id, is_read, skip, limit)
     return api_list_response(
         data=[NotificationRead.model_validate(n) for n in notifications],
@@ -43,8 +50,11 @@ async def list_user_notifications(
 async def get_unread_count(
     user_id: int,
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Dem so thong bao chua doc."""
+    if user_id != actor.id:
+        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
     count = await service.count_unread(user_id)
     return api_response(
         data={"user_id": user_id, "unread_count": count},
@@ -56,8 +66,12 @@ async def get_unread_count(
 async def get_notification(
     notification_id: int,
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay thong tin chi tiet thong bao."""
+    target = await service.get_notification(notification_id)
+    if not target or target.user_id != actor.id:
+        raise HTTPException(404, "Thong bao khong ton tai")
     notification = await service.get_notification(notification_id)
     if not notification:
         raise HTTPException(
@@ -74,8 +88,15 @@ async def get_notification(
 async def create_notification(
     data: NotificationCreate,
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Tao thong bao moi."""
+    require_admin(actor)
+    from app.repositories.user_repository import UserRepository
+    target = await UserRepository(service.session).get_by_id_with_profiles(data.user_id)
+    if not target:
+        raise HTTPException(404, "Nguoi dung khong ton tai")
+    require_user_access(actor, target, write=True)
     notification = await service.create_notification(data)
     return api_response(
         data=NotificationRead.model_validate(notification),
@@ -89,8 +110,11 @@ async def mark_notifications_as_read(
     data: NotificationMarkRead,
     user_id: int = Query(..., description="ID nguoi dung"),
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Danh dau cac thong bao da doc."""
+    if user_id != actor.id:
+        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
     count = await service.mark_as_read(data.notification_ids, user_id)
     return api_response(
         data={"marked_count": count},
@@ -102,8 +126,11 @@ async def mark_notifications_as_read(
 async def mark_all_as_read(
     user_id: int,
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Danh dau tat ca thong bao da doc."""
+    if user_id != actor.id:
+        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
     count = await service.mark_all_as_read(user_id)
     return api_response(
         data={"marked_count": count},
@@ -115,8 +142,12 @@ async def mark_all_as_read(
 async def delete_notification(
     notification_id: int,
     service: NotificationService = Depends(get_notification_service),
+    actor: User = Depends(get_current_user),
 ):
     """Xoa thong bao."""
+    target = await service.get_notification(notification_id)
+    if not target or target.user_id != actor.id:
+        raise HTTPException(404, "Thong bao khong ton tai")
     success = await service.delete_notification(notification_id)
     if not success:
         raise HTTPException(

@@ -22,15 +22,17 @@ settings = get_settings()
 def hash_password(password: str) -> str:
     """
     Hash mat khau su dung bcrypt.
-    
+
     Args:
         password: Mat khau dang plain text
-        
+
     Returns:
         Mat khau da hash
     """
     # Encode password to bytes and hash
     password_bytes = password.encode('utf-8')
+    if len(password) < 8 or len(password_bytes) > 72:
+        raise ValueError('Password must contain at least 8 characters and at most 72 UTF-8 bytes')
     salt = bcrypt.gensalt()
     hashed = bcrypt.hashpw(password_bytes, salt)
     return hashed.decode('utf-8')
@@ -39,11 +41,11 @@ def hash_password(password: str) -> str:
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     """
     Kiem tra mat khau co khop voi hash khong.
-    
+
     Args:
         plain_password: Mat khau nguoi dung nhap
         hashed_password: Hash luu trong database
-        
+
     Returns:
         True neu khop, False neu khong
     """
@@ -65,29 +67,29 @@ def create_access_token(
 ) -> str:
     """
     Tao JWT access token.
-    
+
     Args:
         data: Payload data (sub, role_code, school_id, ...)
         expires_delta: Thoi gian het han (mac dinh tu config)
-        
+
     Returns:
         JWT token string
     """
     to_encode = data.copy()
-    
+
     if expires_delta:
         expire = datetime.utcnow() + expires_delta
     else:
         expire = datetime.utcnow() + timedelta(
             minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
         )
-    
+
     to_encode.update({
         "exp": expire,
         "iat": datetime.utcnow(),
         "type": "access",
     })
-    
+
     return jwt.encode(
         to_encode,
         settings.SECRET_KEY,
@@ -98,7 +100,7 @@ def create_access_token(
 def create_refresh_token() -> tuple[str, str, datetime]:
     """
     Tao refresh token (UUID-based).
-    
+
     Returns:
         Tuple (token_string, jti, expires_at)
         - token_string: Token gui cho client
@@ -107,7 +109,7 @@ def create_refresh_token() -> tuple[str, str, datetime]:
     """
     jti = str(uuid.uuid4())
     expires_at = datetime.utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    
+
     # Token gui cho client la JWT chua jti
     token_data = {
         "jti": jti,
@@ -115,23 +117,23 @@ def create_refresh_token() -> tuple[str, str, datetime]:
         "exp": expires_at,
         "iat": datetime.utcnow(),
     }
-    
+
     token_string = jwt.encode(
         token_data,
         settings.SECRET_KEY,
         algorithm=settings.JWT_ALGORITHM,
     )
-    
+
     return token_string, jti, expires_at
 
 
 def decode_access_token(token: str) -> dict[str, Any] | None:
     """
     Decode va validate access token.
-    
+
     Args:
         token: JWT access token
-        
+
     Returns:
         Payload dict neu hop le, None neu khong
     """
@@ -141,11 +143,11 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
             settings.SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
         )
-        
+
         # Kiem tra token type
         if payload.get("type") != "access":
             return None
-        
+
         return payload
     except JWTError:
         return None
@@ -154,10 +156,10 @@ def decode_access_token(token: str) -> dict[str, Any] | None:
 def decode_refresh_token(token: str) -> dict[str, Any] | None:
     """
     Decode va validate refresh token.
-    
+
     Args:
         token: JWT refresh token
-        
+
     Returns:
         Payload dict neu hop le, None neu khong
     """
@@ -167,11 +169,11 @@ def decode_refresh_token(token: str) -> dict[str, Any] | None:
             settings.SECRET_KEY,
             algorithms=[settings.JWT_ALGORITHM],
         )
-        
+
         # Kiem tra token type
         if payload.get("type") != "refresh":
             return None
-        
+
         return payload
     except JWTError:
         return None
@@ -180,7 +182,7 @@ def decode_refresh_token(token: str) -> dict[str, Any] | None:
 def generate_reset_token() -> str:
     """
     Tao token cho password reset.
-    
+
     Returns:
         Random token string
     """

@@ -1,8 +1,14 @@
+-- Allowed only through the development seed command.
+DO $$ BEGIN
+    IF current_setting('calmi.allow_demo_seed', true) IS DISTINCT FROM 'yes' THEN
+        RAISE EXCEPTION 'Use db_init.py --seed in development only';
+    END IF;
+END $$;
 -- =============================================================
 -- CALMI — SEED DATA (Demo/Dev)
 -- Chạy SAU setup.sql
 -- Password mặc định tất cả: Password123!
--- Hash bcrypt: $2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.IXbJ9j0xYxNxPu
+-- Hash bcrypt: $2b$12$xtk9YpGsRMIFrc43Kvf3oOet5zQnwkNrzylM0mq4SEg4.UnmMBL76
 -- =============================================================
 
 DO $$
@@ -13,7 +19,7 @@ DECLARE
     v_role_teacher  BIGINT;
     v_role_counselor BIGINT;
     v_role_sadmin   BIGINT;
-    v_pass          TEXT := '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/X4.IXbJ9j0xYxNxPu';
+    v_pass          TEXT := '$2b$12$xtk9YpGsRMIFrc43Kvf3oOet5zQnwkNrzylM0mq4SEg4.UnmMBL76';
     v_class1_id     BIGINT;
     v_class2_id     BIGINT;
     v_student1_id   BIGINT;
@@ -89,7 +95,8 @@ ON CONFLICT (username) DO NOTHING;
 -- 4. CLASSES
 -- ============================================================
 INSERT INTO classes (school_id, name, grade, homeroom_teacher_id)
-VALUES (v_school1_id, '10A1', '10', v_teacher1_id)
+SELECT v_school1_id, '10A1', '10', v_teacher1_id
+WHERE NOT EXISTS (SELECT 1 FROM classes WHERE school_id=v_school1_id AND name='10A1')
 ON CONFLICT DO NOTHING
 RETURNING id INTO v_class1_id;
 
@@ -98,7 +105,8 @@ IF v_class1_id IS NULL THEN
 END IF;
 
 INSERT INTO classes (school_id, name, grade, homeroom_teacher_id)
-VALUES (v_school1_id, '11B2', '11', v_teacher1_id)
+SELECT v_school1_id, '11B2', '11', v_teacher1_id
+WHERE NOT EXISTS (SELECT 1 FROM classes WHERE school_id=v_school1_id AND name='11B2')
 ON CONFLICT DO NOTHING
 RETURNING id INTO v_class2_id;
 

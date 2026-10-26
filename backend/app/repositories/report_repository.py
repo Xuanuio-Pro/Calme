@@ -5,7 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, raiseload
 
 from app.models.reports import (
     IncidentType,
@@ -20,17 +20,17 @@ from app.repositories.base import BaseRepository
 
 class IncidentTypeRepository(BaseRepository[IncidentType]):
     """Repository for IncidentType."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(IncidentType, session)
-    
+
     async def get_by_code(self, code: str) -> IncidentType | None:
         """Get incident type by code."""
         result = await self.session.execute(
             select(IncidentType).where(IncidentType.code == code)
         )
         return result.scalar_one_or_none()
-    
+
     async def list_active(self) -> list[IncidentType]:
         """List all active incident types."""
         result = await self.session.execute(
@@ -43,14 +43,14 @@ class IncidentTypeRepository(BaseRepository[IncidentType]):
 
 class ReportRepository(BaseRepository[Report]):
     """Repository for Report."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(Report, session)
-    
+
     async def get_by_id_with_relations(self, id: int) -> Report | None:
         """Get report with all relations loaded."""
         result = await self.session.execute(
-            select(Report)
+            select(Report).options(raiseload("*"))
             .options(
                 selectinload(Report.incident_type),
                 selectinload(Report.attachments),
@@ -60,7 +60,7 @@ class ReportRepository(BaseRepository[Report]):
             .where(Report.deleted_at.is_(None))
         )
         return result.scalar_one_or_none()
-    
+
     async def list_for_student(
         self,
         reporter_user_id: int,
@@ -69,7 +69,7 @@ class ReportRepository(BaseRepository[Report]):
     ) -> list[Report]:
         """List reports submitted by a student."""
         result = await self.session.execute(
-            select(Report)
+            select(Report).options(raiseload("*"))
             .options(selectinload(Report.incident_type))
             .where(
                 and_(
@@ -82,10 +82,11 @@ class ReportRepository(BaseRepository[Report]):
             .limit(limit)
         )
         return list(result.scalars().all())
-    
+
     async def list_for_receiver(
         self,
         receiver_user_id: int,
+        school_id: int | None = None,
         status: str | None = None,
         severity_level: str | None = None,
         incident_type_id: int | None = None,
@@ -101,9 +102,9 @@ class ReportRepository(BaseRepository[Report]):
             .where(ReportDestination.destination_user_id == receiver_user_id)
             .distinct()
         )
-        
+
         query = (
-            select(Report)
+            select(Report).options(raiseload("*"))
             .options(selectinload(Report.incident_type))
             .where(
                 and_(
@@ -112,7 +113,9 @@ class ReportRepository(BaseRepository[Report]):
                 )
             )
         )
-        
+
+        query = query.where(Report.school_id == school_id) if school_id is not None else query.where(False)
+
         # Apply filters
         if status:
             query = query.where(Report.status == status)
@@ -124,14 +127,14 @@ class ReportRepository(BaseRepository[Report]):
             query = query.where(Report.submitted_at >= from_date)
         if to_date:
             query = query.where(Report.submitted_at <= to_date)
-        
+
         result = await self.session.execute(
             query.order_by(Report.submitted_at.desc())
             .offset(skip)
             .limit(limit)
         )
         return list(result.scalars().all())
-    
+
     async def is_receiver(self, report_id: int, user_id: int) -> bool:
         """Check if user is a destination for this report."""
         result = await self.session.execute(
@@ -145,7 +148,7 @@ class ReportRepository(BaseRepository[Report]):
             .limit(1)
         )
         return result.scalar_one_or_none() is not None
-    
+
     async def update_status(
         self,
         report_id: int,
@@ -159,7 +162,7 @@ class ReportRepository(BaseRepository[Report]):
             await self.session.commit()
             await self.session.refresh(report)
         return report
-    
+
     async def update_ai_result(
         self,
         report_id: int,
@@ -179,10 +182,10 @@ class ReportRepository(BaseRepository[Report]):
 
 class ReportAIAnalysisRepository(BaseRepository[ReportAIAnalysis]):
     """Repository for ReportAIAnalysis."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(ReportAIAnalysis, session)
-    
+
     async def get_latest_for_report(self, report_id: int) -> ReportAIAnalysis | None:
         """Get latest AI analysis for a report."""
         result = await self.session.execute(
@@ -196,10 +199,10 @@ class ReportAIAnalysisRepository(BaseRepository[ReportAIAnalysis]):
 
 class ReportDestinationRepository(BaseRepository[ReportDestination]):
     """Repository for ReportDestination."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(ReportDestination, session)
-    
+
     async def list_by_report(self, report_id: int) -> list[ReportDestination]:
         """Get all destinations for a report."""
         result = await self.session.execute(
@@ -207,7 +210,7 @@ class ReportDestinationRepository(BaseRepository[ReportDestination]):
             .where(ReportDestination.report_id == report_id)
         )
         return list(result.scalars().all())
-    
+
     async def update_status(
         self,
         destination_id: int,
@@ -228,10 +231,10 @@ class ReportDestinationRepository(BaseRepository[ReportDestination]):
 
 class ReportAttachmentRepository(BaseRepository[ReportAttachment]):
     """Repository for ReportAttachment."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(ReportAttachment, session)
-    
+
     async def list_by_report(self, report_id: int) -> list[ReportAttachment]:
         """Get all attachments for a report."""
         result = await self.session.execute(
@@ -240,7 +243,7 @@ class ReportAttachmentRepository(BaseRepository[ReportAttachment]):
             .where(ReportAttachment.report_id == report_id)
         )
         return list(result.scalars().all())
-    
+
     async def get_by_file_id(self, file_id: int) -> ReportAttachment | None:
         """Find attachment by file ID."""
         result = await self.session.execute(
@@ -252,10 +255,10 @@ class ReportAttachmentRepository(BaseRepository[ReportAttachment]):
 
 class ReportStatusHistoryRepository(BaseRepository[ReportStatusHistory]):
     """Repository for ReportStatusHistory."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(ReportStatusHistory, session)
-    
+
     async def list_by_report(self, report_id: int) -> list[ReportStatusHistory]:
         """Get status history for a report."""
         result = await self.session.execute(
@@ -264,7 +267,7 @@ class ReportStatusHistoryRepository(BaseRepository[ReportStatusHistory]):
             .order_by(ReportStatusHistory.changed_at)
         )
         return list(result.scalars().all())
-    
+
     async def add_entry(
         self,
         report_id: int,

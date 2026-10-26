@@ -3,9 +3,9 @@ Schemas for Module 1 - Anonymous Reporting.
 Pydantic DTOs for reports, destinations, AI analysis.
 """
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, EmailStr, model_validator
 
 # ============================================
 # INCIDENT TYPE SCHEMAS
@@ -17,7 +17,7 @@ class IncidentTypeRead(BaseModel):
     code: str
     name: str
     description: str | None = None
-    
+
     class Config:
         from_attributes = True
 
@@ -28,7 +28,7 @@ class IncidentTypeRead(BaseModel):
 
 class DestinationInput(BaseModel):
     """Input for a single destination when creating report."""
-    destination_type: str = Field(
+    destination_type: Literal["INTERNAL_USER", "SUPPORT_ORG", "EMAIL"] = Field(
         ...,
         description="INTERNAL_USER, SUPPORT_ORG, or EMAIL",
     )
@@ -40,10 +40,18 @@ class DestinationInput(BaseModel):
         None,
         description="Support org ID for SUPPORT_ORG type",
     )
-    destination_email: str | None = Field(
+    destination_email: EmailStr | None = Field(
         None,
         description="Email address for EMAIL type",
     )
+
+
+    @model_validator(mode="after")
+    def validate_destination(self):
+        values = {"INTERNAL_USER": self.destination_user_id, "SUPPORT_ORG": self.destination_support_org_id, "EMAIL": self.destination_email}
+        if not values[self.destination_type] or sum(v is not None for v in values.values()) != 1:
+            raise ValueError("Moi diem den phai co dung mot nguoi/to chuc/email tuong ung")
+        return self
 
 
 class DestinationRead(BaseModel):
@@ -53,7 +61,7 @@ class DestinationRead(BaseModel):
     delivery_channel: str
     status: str
     sent_at: datetime | None = None
-    
+
     class Config:
         from_attributes = True
 
@@ -68,7 +76,7 @@ class AttachmentRead(BaseModel):
     attachment_type: str
     file_id: int
     # Add anonymized URL when needed
-    
+
     class Config:
         from_attributes = True
 
@@ -84,7 +92,7 @@ class AIAnalysisRead(BaseModel):
     guidance: str | None = None
     model_name: str
     created_at: datetime
-    
+
     class Config:
         from_attributes = True
 
@@ -103,6 +111,7 @@ class ReportCreate(BaseModel):
     location_lng: float | None = Field(None, ge=-180, le=180)
     destinations: list[DestinationInput] = Field(
         default_factory=list,
+        max_length=10,
         description="List of destinations to send report",
     )
     is_anonymous: bool = Field(True, description="Submit anonymously")
@@ -117,7 +126,7 @@ class ReportStudentRead(BaseModel):
     severity_level: str
     ai_guidance: str | None = None
     submitted_at: datetime
-    
+
     class Config:
         from_attributes = True
 
@@ -134,7 +143,7 @@ class ReportStudentDetail(BaseModel):
     ai_guidance: str | None = None
     submitted_at: datetime
     attachments: list[AttachmentRead] = []
-    
+
     class Config:
         from_attributes = True
 
@@ -145,7 +154,8 @@ class ReportCreateResponse(BaseModel):
     status: str
     severity_level: str
     ai_guidance: str | None = None
-    message: str = "Bao cao da duoc gui thanh cong"
+    delivery_status: str = "PENDING"
+    message: str = "Bao cao da duoc luu"
 
 
 # ============================================
@@ -162,7 +172,7 @@ class ReportReceiverRead(BaseModel):
     submitted_at: datetime
     school_id: int | None = None
     # Never expose reporter identity
-    
+
     class Config:
         from_attributes = True
 
@@ -180,7 +190,7 @@ class ReportReceiverDetail(BaseModel):
     school_id: int | None = None
     attachments: list[AttachmentRead] = []
     # Never expose reporter identity
-    
+
     class Config:
         from_attributes = True
 
@@ -204,7 +214,7 @@ class StatusHistoryRead(BaseModel):
     to_status: str
     note: str | None = None
     changed_at: datetime
-    
+
     class Config:
         from_attributes = True
 

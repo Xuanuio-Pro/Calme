@@ -3,6 +3,7 @@ Module models - Export tat ca cac SQLAlchemy models.
 Import module nay de su dung cac model trong ung dung.
 """
 from app.models.auth import AuthRefreshToken, PasswordResetToken
+from app.models.account_action import AccountActionToken
 from app.models.base import Base, SoftDeleteMixin, TimestampMixin
 from app.models.chat import ChatMessage, ChatSession
 from app.models.class_ import Class

@@ -5,6 +5,7 @@ Bao gom cac Pydantic models cho login, token, change password.
 from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field
+from app.schemas.password import NewPassword
 
 # ============================================
 # REGISTER SCHEMAS
@@ -16,15 +17,11 @@ class RegisterRequest(BaseModel):
         ...,
         min_length=3,
         max_length=50,
+        pattern=r"^[A-Za-z0-9_.-]+$",
         description="Ten dang nhap",
     )
     email: EmailStr = Field(..., description="Email")
-    password: str = Field(
-        ...,
-        min_length=6,
-        max_length=100,
-        description="Mat khau (toi thieu 6 ky tu)",
-    )
+    password: NewPassword
     full_name: str = Field(
         ...,
         min_length=2,
@@ -62,7 +59,8 @@ class UserInfo(BaseModel):
     username: str | None
     role: str  # Role code (STUDENT, TEACHER, ...)
     school_id: int | None
-    
+    is_email_verified: bool = False
+
     class Config:
         from_attributes = True
 
@@ -74,6 +72,7 @@ class TokenResponse(BaseModel):
     token_type: str = Field("bearer", description="Loai token")
     expires_in: int = Field(..., description="Thoi gian het han (giay)")
     user: UserInfo
+    email_verification_required: bool = False
 
 
 # ============================================
@@ -109,12 +108,7 @@ class ChangePasswordRequest(BaseModel):
         min_length=1,
         description="Mat khau hien tai",
     )
-    new_password: str = Field(
-        ...,
-        min_length=6,
-        max_length=100,
-        description="Mat khau moi (toi thieu 6 ky tu)",
-    )
+    new_password: NewPassword
     logout_other_devices: bool = Field(
         True,
         description="Revoke tat ca refresh tokens khac",
@@ -141,12 +135,11 @@ class ForgotPasswordResponse(BaseModel):
 class ResetPasswordRequest(BaseModel):
     """Request body de reset mat khau."""
     token: str = Field(..., description="Reset token tu email")
-    new_password: str = Field(
-        ...,
-        min_length=6,
-        max_length=100,
-        description="Mat khau moi",
-    )
+    new_password: NewPassword
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(..., min_length=20, max_length=256)
 
 
 class ResetPasswordResponse(BaseModel):

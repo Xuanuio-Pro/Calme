@@ -134,9 +134,12 @@ CREATE TABLE IF NOT EXISTS classes (
 );
 
 -- FK from student_profiles -> classes (added after classes is created)
-ALTER TABLE student_profiles
-    ADD CONSTRAINT fk_student_class
-    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='fk_student_class' AND conrelid='student_profiles'::regclass) THEN
+        ALTER TABLE student_profiles ADD CONSTRAINT fk_student_class
+            FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE SET NULL;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS education_contents (
     id           BIGSERIAL PRIMARY KEY,

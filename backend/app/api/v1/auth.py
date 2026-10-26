@@ -16,10 +16,12 @@ from app.schemas.auth import (
     RegisterRequest,
     ResetPasswordRequest,
     TokenResponse,
+    VerifyEmailRequest,
 )
 from app.schemas.common import api_error, api_response
 from app.services.auth_service import (
     AuthService,
+    EmailUnavailableError,
     InvalidCredentialsError,
     InvalidTokenError,
     UserExistsError,
@@ -37,14 +39,10 @@ def get_auth_service(db: AsyncSession = Depends(get_db)) -> AuthService:
 def get_client_info(request: Request) -> tuple[str | None, str | None]:
     """Lay thong tin client tu request."""
     user_agent = request.headers.get("user-agent")
-    
-    # Lay IP, uu tien X-Forwarded-For (proxy)
-    forwarded_for = request.headers.get("x-forwarded-for")
-    if forwarded_for:
-        ip_address = forwarded_for.split(",")[0].strip()
-    else:
-        ip_address = request.client.host if request.client else None
-    
+
+    # Trust the ASGI server's configured proxy policy, never arbitrary forwarded headers.
+    ip_address = request.client.host if request.client else None
+
     return user_agent, ip_address
 
 
@@ -56,18 +54,18 @@ async def register(
 ):
     """
     Dang ky tai khoan student moi.
-    
+
     - **username**: Ten dang nhap (3-50 ky tu)
     - **email**: Email
     - **password**: Mat khau (toi thieu 6 ky tu)
     - **full_name**: Ho va ten
     - **phone**: So dien thoai (tuy chon)
     - **school_id**: ID truong hoc (tuy chon)
-    
+
     Sau dang ky se tu dong dang nhap va tra ve tokens.
     """
     user_agent, ip_address = get_client_info(request)
-    
+
     try:
         token_response = await service.register_student(
             data=data,
@@ -94,14 +92,14 @@ async def login(
 ):
     """
     Dang nhap nguoi dung.
-    
+
     - **identifier**: Username hoac email
     - **password**: Mat khau
-    
+
     Tra ve access token (JWT) va refresh token.
     """
     user_agent, ip_address = get_client_info(request)
-    
+
     try:
         token_response = await service.login(
             identifier=data.identifier,
@@ -131,12 +129,12 @@ async def get_current_user_info(
 ):
     """
     Lay thong tin user hien tai.
-    
+
     Yeu cau dang nhap (access token).
     Tra ve thong tin day du cua user.
     """
     from app.schemas.auth import UserInfo
-    
+
     user_info = UserInfo(
         id=current_user.id,
         full_name=current_user.full_name,
@@ -144,8 +142,9 @@ async def get_current_user_info(
         username=current_user.username,
         role=current_user.role.code if current_user.role else "UNKNOWN",
         school_id=current_user.school_id,
+        is_email_verified=current_user.is_email_verified,
     )
-    
+
     return api_response(
         data=user_info.model_dump(),
         message="Lay thong tin user thanh cong",
@@ -160,12 +159,12 @@ async def refresh_token(
 ):
     """
     Lam moi access token.
-    
+
     Su dung refresh token de lay access token moi.
     Refresh token cu se bi revoke va tra ve token moi.
     """
     user_agent, ip_address = get_client_info(request)
-    
+
     try:
         token_response = await service.refresh_token(
             refresh_token=data.refresh_token,
@@ -190,7 +189,7 @@ async def logout(
 ):
     """
     Dang xuat nguoi dung.
-    
+
     - **refresh_token**: Token can revoke
     - **logout_all**: True de dang xuat tat ca thiet bi
     """
@@ -198,17 +197,17 @@ async def logout(
         refresh_token=data.refresh_token,
         logout_all=data.logout_all,
     )
-    
+
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=api_error("Khong the dang xuat. Token khong hop le.", 400),
         )
-    
+
     message = "Da dang xuat thanh cong"
     if data.logout_all:
         message = "Da dang xuat khoi tat ca thiet bi"
-    
+
     return api_response(data=None, message=message)
 
 
@@ -220,7 +219,7 @@ async def change_password(
 ):
     """
     Doi mat khau.
-    
+
     Yeu cau dang nhap (access token).
     """
     try:
@@ -230,13 +229,13 @@ async def change_password(
             new_password=data.new_password,
             logout_other_devices=data.logout_other_devices,
         )
-        
-        message = "Mat khau da duoc cap nhat"
+
+        message = "Mat khau da duoc cap nhat. Vui long dang nhap lai tren tat ca thiet bi."
         if data.logout_other_devices:
             message += ". Cac phien dang nhap khac da bi dang xuat."
-        
+
         return api_response(data=None, message=message)
-    
+
     except InvalidCredentialsError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -251,17 +250,15 @@ async def forgot_password(
 ):
     """
     Yeu cau reset mat khau.
-    
+
     Gui email chua link reset mat khau.
     Khong tiet lo email co ton tai hay khong (bao mat).
     """
-    token = await service.forgot_password(data.email)
-    
-    # TODO: Gui email voi token
-    # Hien tai chi log token (development)
-    if token:
-        print(f"[DEV] Password reset token for {data.email}: {token}")
-    
+    try:
+        await service.forgot_password(data.email)
+    except EmailUnavailableError as exc:
+        raise HTTPException(503, str(exc))
+
     # Luon tra ve cung message (bao mat)
     return api_response(
         data=None,
@@ -276,7 +273,7 @@ async def reset_password(
 ):
     """
     Reset mat khau bang token.
-    
+
     Token duoc gui qua email tu /forgot-password.
     """
     try:
@@ -288,9 +285,27 @@ async def reset_password(
             data=None,
             message="Mat khau da duoc cap nhat thanh cong.",
         )
-    
+
     except InvalidTokenError as e:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=api_error(str(e), 400),
         )
+
+
+@router.post("/resend-verification")
+async def resend_verification(data: ForgotPasswordRequest, service: AuthService = Depends(get_auth_service)):
+    try:
+        await service.request_account_email(data.email, "verify")
+    except EmailUnavailableError as exc:
+        raise HTTPException(503, str(exc))
+    return api_response(data=None, message="Neu tai khoan can xac thuc, huong dan se duoc gui qua email.")
+
+
+@router.post("/verify-email")
+async def verify_email(data: VerifyEmailRequest, service: AuthService = Depends(get_auth_service)):
+    try:
+        await service.verify_email(data.token)
+    except InvalidTokenError as exc:
+        raise HTTPException(400, str(exc))
+    return api_response(data=None, message="Email da duoc xac thuc.")

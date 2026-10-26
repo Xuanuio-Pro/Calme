@@ -5,7 +5,7 @@ from datetime import datetime
 
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import selectinload, raiseload
 
 from app.models.user import StudentProfile, TeacherProfile, User
 from app.repositories.base import BaseRepository
@@ -13,22 +13,22 @@ from app.repositories.base import BaseRepository
 
 class UserRepository(BaseRepository[User]):
     """Repository quan ly User."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(User, session)
-    
+
     async def get_by_id_with_profiles(self, id: int) -> User | None:
         """
         Lay user kem theo cac profile.
-        
+
         Args:
             id: User ID
-            
+
         Returns:
             User voi student_profile va teacher_profile da load
         """
         result = await self.session.execute(
-            select(User)
+            select(User).options(raiseload("*"))
             .options(
                 selectinload(User.student_profile),
                 selectinload(User.teacher_profile),
@@ -39,54 +39,54 @@ class UserRepository(BaseRepository[User]):
             .where(User.deleted_at.is_(None))
         )
         return result.scalar_one_or_none()
-    
+
     async def get_by_username(self, username: str) -> User | None:
         """
         Tim user theo ten dang nhap.
-        
+
         Args:
             username: Ten dang nhap
-            
+
         Returns:
             User instance hoac None
         """
         result = await self.session.execute(
-            select(User)
+            select(User).options(raiseload("*"))
             .where(User.username == username)
             .where(User.deleted_at.is_(None))
         )
         return result.scalar_one_or_none()
-    
+
     async def get_by_email(self, email: str) -> User | None:
         """
         Tim user theo email.
-        
+
         Args:
             email: Dia chi email
-            
+
         Returns:
             User instance hoac None
         """
         result = await self.session.execute(
-            select(User)
+            select(User).options(raiseload("*"))
             .where(User.email == email)
             .where(User.deleted_at.is_(None))
         )
         return result.scalar_one_or_none()
-    
+
     async def get_by_username_or_email(self, identifier: str) -> User | None:
         """
         Tim user theo username hoac email.
         Dung cho login flow.
-        
+
         Args:
             identifier: Username hoac email
-            
+
         Returns:
             User instance hoac None
         """
         result = await self.session.execute(
-            select(User)
+            select(User).options(raiseload("*"))
             .options(selectinload(User.role))
             .where(
                 and_(
@@ -99,20 +99,20 @@ class UserRepository(BaseRepository[User]):
             )
         )
         return result.scalar_one_or_none()
-    
+
     async def get_active_user_by_id(self, user_id: int) -> User | None:
         """
         Lay user active (khong bi xoa, status = ACTIVE).
         Dung cho authentication.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             User neu active, None neu khong
         """
         result = await self.session.execute(
-            select(User)
+            select(User).options(raiseload("*"))
             .options(selectinload(User.role))
             .where(
                 and_(
@@ -123,14 +123,14 @@ class UserRepository(BaseRepository[User]):
             )
         )
         return result.scalar_one_or_none()
-    
+
     async def update_last_login(self, user_id: int) -> bool:
         """
         Cap nhat thoi gian dang nhap cuoi.
-        
+
         Args:
             user_id: User ID
-            
+
         Returns:
             True neu thanh cong
         """
@@ -140,15 +140,15 @@ class UserRepository(BaseRepository[User]):
             await self.session.commit()
             return True
         return False
-    
+
     async def update_password_hash(self, user_id: int, password_hash: str) -> bool:
         """
         Cap nhat password hash.
-        
+
         Args:
             user_id: User ID
             password_hash: Password da hash
-            
+
         Returns:
             True neu thanh cong
         """
@@ -158,7 +158,7 @@ class UserRepository(BaseRepository[User]):
             await self.session.commit()
             return True
         return False
-    
+
     async def list_by_school_and_role(
         self,
         school_id: int,
@@ -168,13 +168,13 @@ class UserRepository(BaseRepository[User]):
     ) -> list[User]:
         """
         Lay danh sach user theo truong va vai tro.
-        
+
         Args:
             school_id: ID truong hoc
             role_id: ID vai tro (tuy chon)
             skip: So ban ghi bo qua
             limit: So ban ghi toi da
-            
+
         Returns:
             Danh sach user
         """
@@ -185,15 +185,15 @@ class UserRepository(BaseRepository[User]):
                 User.status == "ACTIVE",
             )
         )
-        
+
         if role_id:
             query = query.where(User.role_id == role_id)
-        
+
         result = await self.session.execute(
             query.offset(skip).limit(limit)
         )
         return list(result.scalars().all())
-    
+
     async def count_by_school(self, school_id: int) -> int:
         """Dem so user trong truong."""
         result = await self.session.execute(
@@ -209,17 +209,17 @@ class UserRepository(BaseRepository[User]):
 
 class StudentProfileRepository(BaseRepository[StudentProfile]):
     """Repository quan ly StudentProfile."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(StudentProfile, session)
-    
+
     async def get_by_user_id(self, user_id: int) -> StudentProfile | None:
         """Tim profile theo user ID."""
         result = await self.session.execute(
             select(StudentProfile).where(StudentProfile.user_id == user_id)
         )
         return result.scalar_one_or_none()
-    
+
     async def list_by_class(
         self,
         class_id: int,
@@ -239,14 +239,13 @@ class StudentProfileRepository(BaseRepository[StudentProfile]):
 
 class TeacherProfileRepository(BaseRepository[TeacherProfile]):
     """Repository quan ly TeacherProfile."""
-    
+
     def __init__(self, session: AsyncSession):
         super().__init__(TeacherProfile, session)
-    
+
     async def get_by_user_id(self, user_id: int) -> TeacherProfile | None:
         """Tim profile theo user ID."""
         result = await self.session.execute(
             select(TeacherProfile).where(TeacherProfile.user_id == user_id)
         )
         return result.scalar_one_or_none()
-

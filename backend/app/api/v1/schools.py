@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
+from app.models.user import User
+from app.core.authorization import require_admin, require_school, require_user_access, role_code, validate_user_assignment
+
 from app.schemas.common import api_error, api_list_response, api_response
 from app.schemas.school import SchoolCreate, SchoolListRead, SchoolRead, SchoolUpdate
 from app.services.school_service import SchoolService
@@ -23,13 +27,18 @@ async def list_schools(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     service: SchoolService = Depends(get_school_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay danh sach truong hoc."""
+    if role_code(actor) != "SYSTEM_ADMIN":
+        require_school(actor, actor.school_id)
+        school = await service.get_school(actor.school_id)
+        return api_list_response(data=[SchoolListRead.model_validate(school)] if school else [])
     if province:
         schools = await service.list_schools_by_province(province, skip, limit)
     else:
         schools = await service.list_schools(skip, limit)
-    
+
     return api_list_response(
         data=[SchoolListRead.model_validate(s) for s in schools],
         message="Lay danh sach truong thanh cong",
@@ -40,8 +49,10 @@ async def list_schools(
 async def get_school(
     school_id: int,
     service: SchoolService = Depends(get_school_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay thong tin chi tiet truong."""
+    require_school(actor, school_id)
     school = await service.get_school(school_id)
     if not school:
         raise HTTPException(
@@ -58,8 +69,11 @@ async def get_school(
 async def create_school(
     data: SchoolCreate,
     service: SchoolService = Depends(get_school_service),
+    actor: User = Depends(get_current_user),
 ):
     """Tao truong moi."""
+    if role_code(actor) != "SYSTEM_ADMIN":
+        raise HTTPException(403, "Chi quan tri he thong duoc tao truong")
     try:
         school = await service.create_school(data)
         return api_response(
@@ -79,8 +93,11 @@ async def update_school(
     school_id: int,
     data: SchoolUpdate,
     service: SchoolService = Depends(get_school_service),
+    actor: User = Depends(get_current_user),
 ):
     """Cap nhat thong tin truong."""
+    require_admin(actor)
+    require_school(actor, school_id)
     school = await service.update_school(school_id, data)
     if not school:
         raise HTTPException(
@@ -97,8 +114,11 @@ async def update_school(
 async def delete_school(
     school_id: int,
     service: SchoolService = Depends(get_school_service),
+    actor: User = Depends(get_current_user),
 ):
     """Xoa truong."""
+    if role_code(actor) != "SYSTEM_ADMIN":
+        raise HTTPException(403, "Chi quan tri he thong duoc xoa truong")
     success = await service.delete_school(school_id)
     if not success:
         raise HTTPException(

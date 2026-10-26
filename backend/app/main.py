@@ -6,7 +6,8 @@ OPTIMIZED: GZip compression and connection pool warmup.
 """
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Depends
+from app.core.deps import require_roles
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 
@@ -27,7 +28,7 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     print(f"[Calmi] Khoi dong ung dung {settings.APP_NAME} v{settings.APP_VERSION}")
-    
+
     # OPTIMIZED: Warm up OpenAI connection pool
     try:
         from app.core.openai_client import get_async_openai_client
@@ -35,9 +36,9 @@ async def lifespan(app: FastAPI):
         print("[Calmi] [OK] OpenAI client initialized with connection pool")
     except Exception as e:
         print(f"[Calmi] [WARN] OpenAI client warmup failed: {e}")
-    
+
     yield
-    
+
     # Shutdown
     print("[Calmi] Dong ung dung")
 
@@ -45,7 +46,7 @@ async def lifespan(app: FastAPI):
 def create_app() -> FastAPI:
     """
     Factory function tao FastAPI app.
-    
+
     Returns:
         FastAPI app instance da cau hinh
     """
@@ -57,7 +58,18 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
         lifespan=lifespan,
     )
-    
+
+    from fastapi.exceptions import RequestValidationError
+    from fastapi.responses import JSONResponse
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request, exc):
+        # Do not echo passwords/tokens or an entire submitted body in 422 responses.
+        return JSONResponse(status_code=422, content={"detail": [
+            {"loc": list(error["loc"]), "msg": error["msg"], "type": error["type"]}
+            for error in exc.errors()
+        ]})
+
     # NOTE: FastAPI applies middleware in REVERSE order of add_middleware calls.
     # So the LAST middleware added runs FIRST on incoming requests.
     # CORS must be added LAST to ensure it runs FIRST and always sets CORS headers,
@@ -65,28 +77,17 @@ def create_app() -> FastAPI:
 
     # 1. GZip - runs last (innermost)
     app.add_middleware(GZipMiddleware, minimum_size=500)
-    
+
     # 2. Timing middleware - runs second
     from app.middleware.timing import TimingMiddleware
     app.add_middleware(TimingMiddleware)
-    
+
+    from app.middleware.upload_limit import UploadLimitMiddleware
+    app.add_middleware(UploadLimitMiddleware)
+
     # 3. CORS - runs first (outermost), always sets Access-Control-Allow-Origin
-    cors_origins = [
-        "http://localhost:3000",
-        "http://localhost:5173",
-        "http://localhost:8080",
-        "http://127.0.0.1:3000",
-        "http://127.0.0.1:5173",
-    ]
-    # Them origins tu .env neu co
-    if hasattr(settings, 'CORS_ORIGINS') and settings.CORS_ORIGINS:
-        import json
-        try:
-            env_origins = json.loads(settings.CORS_ORIGINS) if isinstance(settings.CORS_ORIGINS, str) else settings.CORS_ORIGINS
-            cors_origins.extend([o for o in env_origins if o not in cors_origins])
-        except Exception:
-            pass
-    
+    cors_origins = settings.cors_origins_list
+
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -95,10 +96,10 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
         expose_headers=["*"],
     )
-    
+
     # Dang ky API routers
     app.include_router(api_router, prefix="/api/v1")
-    
+
     # Health check endpoint
     @app.get("/health", tags=["Health"])
     async def health_check():
@@ -111,23 +112,22 @@ def create_app() -> FastAPI:
             },
             message="He thong hoat dong binh thuong",
         )
-    
-    @app.get("/cache-stats", tags=["Health"])
+
+    @app.get("/cache-stats", tags=["Health"], dependencies=[Depends(require_roles("SYSTEM_ADMIN"))])
     async def cache_stats():
         """Xem thong ke cache (hit rate, size, etc)."""
         from app.core.cache import cache
         return api_response(data=cache.stats())
-    
-    @app.delete("/cache-clear", tags=["Health"])
+
+    @app.delete("/cache-clear", tags=["Health"], dependencies=[Depends(require_roles("SYSTEM_ADMIN"))])
     async def cache_clear():
         """Xoa toan bo cache (dung khi debug)."""
         from app.core.cache import cache
         cache.clear()
         return api_response(data={"cleared": True})
-    
+
     return app
 
 
 # Tao app instance
 app = create_app()
-

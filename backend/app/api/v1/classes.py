@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
+from app.models.user import User
+from app.core.authorization import require_admin, require_school, require_user_access, role_code, validate_user_assignment
+
 from app.schemas.class_ import ClassCreate, ClassRead, ClassUpdate
 from app.schemas.common import api_error, api_list_response, api_response
 from app.services.class_service import ClassService
@@ -23,8 +27,10 @@ async def list_classes(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     service: ClassService = Depends(get_class_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay danh sach lop trong truong."""
+    require_school(actor, school_id)
     classes = await service.list_classes_by_school(school_id, skip, limit)
     return api_list_response(
         data=[ClassRead.model_validate(c) for c in classes],
@@ -36,8 +42,13 @@ async def list_classes(
 async def get_class(
     class_id: int,
     service: ClassService = Depends(get_class_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay thong tin chi tiet lop."""
+    target = await service.get_class(class_id)
+    if not target:
+        raise HTTPException(404, "Lop khong ton tai")
+    require_school(actor, target.school_id)
     class_obj = await service.get_class(class_id)
     if not class_obj:
         raise HTTPException(
@@ -54,8 +65,11 @@ async def get_class(
 async def create_class(
     data: ClassCreate,
     service: ClassService = Depends(get_class_service),
+    actor: User = Depends(get_current_user),
 ):
     """Tao lop moi."""
+    require_admin(actor)
+    require_school(actor, data.school_id)
     try:
         class_obj = await service.create_class(data)
         return api_response(
@@ -75,8 +89,14 @@ async def update_class(
     class_id: int,
     data: ClassUpdate,
     service: ClassService = Depends(get_class_service),
+    actor: User = Depends(get_current_user),
 ):
     """Cap nhat thong tin lop."""
+    require_admin(actor)
+    target = await service.get_class(class_id)
+    if not target:
+        raise HTTPException(404, "Lop khong ton tai")
+    require_school(actor, target.school_id)
     try:
         class_obj = await service.update_class(class_id, data)
         if not class_obj:
@@ -100,12 +120,18 @@ async def assign_homeroom_teacher(
     class_id: int,
     teacher_id: int = Query(..., description="ID giao vien chu nhiem"),
     service: ClassService = Depends(get_class_service),
+    actor: User = Depends(get_current_user),
 ):
     """
     Gan giao vien chu nhiem cho lop.
-    
+
     Giao vien phai co role TEACHER hoac COUNSELOR va thuoc cung truong.
     """
+    require_admin(actor)
+    target = await service.get_class(class_id)
+    if not target:
+        raise HTTPException(404, "Lop khong ton tai")
+    require_school(actor, target.school_id)
     try:
         class_obj = await service.assign_homeroom_teacher(class_id, teacher_id)
         return api_response(
@@ -123,8 +149,14 @@ async def assign_homeroom_teacher(
 async def delete_class(
     class_id: int,
     service: ClassService = Depends(get_class_service),
+    actor: User = Depends(get_current_user),
 ):
     """Xoa lop."""
+    require_admin(actor)
+    target = await service.get_class(class_id)
+    if not target:
+        raise HTTPException(404, "Lop khong ton tai")
+    require_school(actor, target.school_id)
     success = await service.delete_class(class_id)
     if not success:
         raise HTTPException(

@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import require_roles
 from app.schemas.common import api_error, api_list_response, api_response
 from app.schemas.system_setting import (
     SystemSettingCreate,
@@ -13,7 +14,7 @@ from app.schemas.system_setting import (
 )
 from app.services.system_setting_service import SystemSettingService
 
-router = APIRouter(prefix="/system-settings", tags=["System Settings"])
+router = APIRouter(prefix="/system-settings", tags=["System Settings"], dependencies=[Depends(require_roles("SYSTEM_ADMIN"))])
 
 
 def get_setting_service(

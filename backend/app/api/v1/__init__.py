@@ -38,3 +38,6 @@ api_router.include_router(education_router)
 api_router.include_router(voice_chat_router)
 api_router.include_router(moods_router)
 api_router.include_router(quiz_router)
+
+from app.api.v1.organization import router as organization_router
+api_router.include_router(organization_router)

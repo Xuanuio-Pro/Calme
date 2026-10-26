@@ -1,425 +1,253 @@
-"""
-Auth Service - Xu ly logic nghiep vu xac thuc.
-Bao gom login, refresh, logout, change password, register.
-"""
-from datetime import datetime, timedelta
-
+"""Authentication with atomic refresh rotation, revocable access and one-use mail tokens."""
+import asyncio
+import hashlib
+import logging
+import secrets
+from datetime import datetime, timedelta, timezone
+from html import escape
+from urllib.parse import urlencode
+from sqlalchemy import select, update, func
 from sqlalchemy.ext.asyncio import AsyncSession
-
+from sqlalchemy.orm import raiseload, joinedload
+from sqlalchemy.exc import IntegrityError
 from app.core.config import get_settings
-from app.core.security import (
-    create_access_token,
-    create_refresh_token,
-    decode_refresh_token,
-    generate_reset_token,
-    hash_password,
-    verify_password,
-)
+from app.core.security import create_access_token, create_refresh_token, decode_refresh_token, hash_password, verify_password
 from app.models.user import User
-from app.repositories.auth_repository import (
-    AuthRefreshTokenRepository,
-    PasswordResetTokenRepository,
-)
-from app.repositories.role_repository import RoleRepository
-from app.repositories.user_repository import UserRepository
+from app.models.auth import AuthRefreshToken
+from app.models.account_action import AccountActionToken
+from app.models.role import Role
 from app.schemas.auth import RegisterRequest, TokenResponse, UserInfo
+from app.services.email_service import get_email_service
 
 settings = get_settings()
+logger = logging.getLogger(__name__)
 
 
 class AuthServiceError(Exception):
-    """Base exception cho AuthService."""
     pass
 
 
 class InvalidCredentialsError(AuthServiceError):
-    """Sai thong tin dang nhap."""
     pass
 
 
 class UserNotActiveError(AuthServiceError):
-    """User khong active."""
     pass
 
 
 class InvalidTokenError(AuthServiceError):
-    """Token khong hop le."""
     pass
 
 
 class UserExistsError(AuthServiceError):
-    """User da ton tai."""
     pass
 
 
+class EmailUnavailableError(AuthServiceError):
+    pass
+
+
+def utcnow():
+    return datetime.now(timezone.utc)
+
+
+def token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def user_info(user):
+    return UserInfo(id=user.id, full_name=user.full_name, email=user.email,
+                    username=user.username, role=user.role.code, school_id=user.school_id,
+                    is_email_verified=user.is_email_verified)
+
+
+async def revoke_user_sessions(db, user_id):
+    await db.execute(update(AuthRefreshToken).where(AuthRefreshToken.user_id == user_id)
+                     .values(is_revoked=True, revoked_at=utcnow()))
+
+
 class AuthService:
-    """
-    Service xu ly cac nghiep vu xac thuc.
-    
-    Cac chuc nang:
-    - Register: Dang ky student moi
-    - Login: Xac thuc va tao tokens
-    - Refresh: Lam moi access token
-    - Logout: Revoke refresh token
-    - Change password: Doi mat khau
-    - Forgot/Reset password: Khoi phuc mat khau
-    """
-    
     def __init__(self, session: AsyncSession):
         self.session = session
-        self.user_repo = UserRepository(session)
-        self.role_repo = RoleRepository(session)
-        self.token_repo = AuthRefreshTokenRepository(session)
-        self.reset_repo = PasswordResetTokenRepository(session)
-    
-    async def register_student(
-        self,
-        data: RegisterRequest,
-        user_agent: str | None = None,
-        ip_address: str | None = None,
-    ) -> TokenResponse:
-        """
-        Dang ky student moi.
-        
-        Args:
-            data: Thong tin dang ky
-            user_agent: Thong tin thiet bi
-            ip_address: Dia chi IP
-            
-        Returns:
-            TokenResponse (tu dong dang nhap sau dang ky)
-            
-        Raises:
-            UserExistsError: Username hoac email da ton tai
-        """
-        # Kiem tra username da ton tai
-        existing = await self.user_repo.get_by_username(data.username)
-        if existing:
-            raise UserExistsError("Ten dang nhap da duoc su dung")
-        
-        # Kiem tra email da ton tai
-        existing = await self.user_repo.get_by_email(data.email)
-        if existing:
-            raise UserExistsError("Email da duoc su dung")
-        
-        # Lay role STUDENT
-        student_role = await self.role_repo.get_by_code("STUDENT")
-        if not student_role:
-            raise AuthServiceError("Khong tim thay role STUDENT")
-        
-        # Hash password
-        password_hash = hash_password(data.password)
-        
-        # Tao user
-        user = await self.user_repo.create({
-            "username": data.username,
-            "email": data.email,
-            "password_hash": password_hash,
-            "full_name": data.full_name,
-            "phone": data.phone,
-            "school_id": data.school_id,
-            "role_id": student_role.id,
-            "status": "ACTIVE",
-        })
-        
-        # Tu dong dang nhap
-        return await self.login(
-            identifier=data.username,
-            password=data.password,
-            user_agent=user_agent,
-            ip_address=ip_address,
-        )
-    
-    
-    async def login(
-        self,
-        identifier: str,
-        password: str,
-        user_agent: str | None = None,
-        ip_address: str | None = None,
-    ) -> TokenResponse:
-        """
-        Dang nhap nguoi dung.
-        
-        Args:
-            identifier: Username hoac email
-            password: Mat khau
-            user_agent: Thong tin thiet bi
-            ip_address: Dia chi IP
-            
-        Returns:
-            TokenResponse voi access_token va refresh_token
-            
-        Raises:
-            InvalidCredentialsError: Sai thong tin dang nhap
-            UserNotActiveError: User khong active
-        """
-        # Tim user theo username hoac email
-        user = await self.user_repo.get_by_username_or_email(identifier)
-        
-        if not user:
+
+    def user_query(self):
+        return select(User).options(raiseload("*"), joinedload(User.role))
+
+    async def register_student(self, data: RegisterRequest, user_agent=None, ip_address=None):
+        # Public signup must not self-assign membership of a school.
+        if data.school_id is not None:
+            raise UserExistsError("Vui long de quan tri vien gan truong cho tai khoan")
+        role = (await self.session.execute(select(Role).where(Role.code == "STUDENT"))).scalar_one()
+        user = User(username=data.username, email=str(data.email).lower(),
+                    full_name=data.full_name, phone=data.phone, role_id=role.id,
+                    password_hash=await asyncio.to_thread(hash_password, data.password), status="ACTIVE")
+        self.session.add(user)
+        try:
+            await self.session.commit()
+        except IntegrityError:
+            await self.session.rollback()
+            raise UserExistsError("Ten dang nhap, email hoac so dien thoai da duoc su dung")
+        user = (await self.session.execute(self.user_query().where(User.id == user.id))).scalar_one()
+        if settings.EMAIL_ENABLED:
+            await self.request_account_email(user.email, "verify")
+        if settings.REQUIRE_EMAIL_VERIFICATION:
+            return TokenResponse(access_token="", refresh_token="", expires_in=0,
+                                 user=user_info(user), email_verification_required=True)
+        return await self._issue_session(user, user_agent, ip_address)
+
+    async def _issue_session(self, user, user_agent=None, ip_address=None):
+        refresh, sid, expires = create_refresh_token()
+        self.session.add(AuthRefreshToken(user_id=user.id, jti=sid, expires_at=expires,
+                                         user_agent=(user_agent or "")[:500] or None,
+                                         ip_address=ip_address, is_revoked=False))
+        access = create_access_token({"sub": str(user.id), "sid": sid})
+        info = user_info(user)
+        await self.session.commit()
+        return TokenResponse(access_token=access, refresh_token=refresh,
+                             expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60, user=info)
+
+    async def login(self, identifier, password, user_agent=None, ip_address=None):
+        user = (await self.session.execute(self.user_query().where(
+            (User.username == identifier) | (func.lower(User.email) == identifier.lower()),
+            User.deleted_at.is_(None)).with_for_update(of=User))).scalar_one_or_none()
+        if not user or not user.password_hash or not await asyncio.to_thread(verify_password, password, user.password_hash):
             raise InvalidCredentialsError("Sai ten dang nhap hoac mat khau")
-        
-        # Kiem tra user active
         if user.status != "ACTIVE":
-            raise UserNotActiveError("Tai khoan da bi vo hieu hoa")
-        
-        if user.deleted_at is not None:
-            raise InvalidCredentialsError("Sai ten dang nhap hoac mat khau")
-        
-        # Kiem tra mat khau
-        if not user.password_hash or not verify_password(password, user.password_hash):
-            raise InvalidCredentialsError("Sai ten dang nhap hoac mat khau")
-        
-        # Cap nhat last_login_at
-        await self.user_repo.update_last_login(user.id)
-        
-        # Tao access token
-        role_code = user.role.code if user.role else "UNKNOWN"
-        access_token = create_access_token({
-            "sub": str(user.id),
-            "role_code": role_code,
-            "school_id": user.school_id,
-        })
-        
-        # Tao refresh token
-        refresh_token_str, jti, expires_at = create_refresh_token()
-        
-        # Luu refresh token vao DB
-        await self.token_repo.create_token(
-            user_id=user.id,
-            jti=jti,
-            expires_at=expires_at,
-            user_agent=user_agent,
-            ip_address=ip_address,
-        )
-        
-        # Tao response
-        user_info = UserInfo(
-            id=user.id,
-            full_name=user.full_name,
-            email=user.email,
-            username=user.username,
-            role=role_code,
-            school_id=user.school_id,
-        )
-        
-        return TokenResponse(
-            access_token=access_token,
-            refresh_token=refresh_token_str,
-            token_type="bearer",
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-            user=user_info,
-        )
-    
-    async def refresh_token(
-        self,
-        refresh_token: str,
-        user_agent: str | None = None,
-        ip_address: str | None = None,
-    ) -> TokenResponse:
-        """
-        Lam moi access token bang refresh token.
-        Thuc hien token rotation (revoke token cu, tao token moi).
-        
-        Args:
-            refresh_token: Refresh token hien tai
-            user_agent: Thong tin thiet bi
-            ip_address: Dia chi IP
-            
-        Returns:
-            TokenResponse moi
-            
-        Raises:
-            InvalidTokenError: Token khong hop le
-        """
-        # Decode refresh token
+            raise UserNotActiveError("Tai khoan da bi khoa")
+        if settings.REQUIRE_EMAIL_VERIFICATION and not user.is_email_verified:
+            raise UserNotActiveError("Vui long xac thuc email truoc khi dang nhap")
+        user.last_login_at = utcnow()
+        return await self._issue_session(user, user_agent, ip_address)
+
+    async def refresh_token(self, refresh_token, user_agent=None, ip_address=None):
         payload = decode_refresh_token(refresh_token)
-        if not payload:
+        sid = payload.get("jti") if payload else None
+        if not isinstance(sid, str):
             raise InvalidTokenError("Refresh token khong hop le")
-        
-        jti = payload.get("jti")
-        if not jti:
+        uid = (await self.session.execute(select(AuthRefreshToken.user_id).where(
+            AuthRefreshToken.jti == sid))).scalar_one_or_none()
+        if uid is None:
             raise InvalidTokenError("Refresh token khong hop le")
-        
-        # Tim token trong DB
-        token_record = await self.token_repo.get_valid_token(jti)
-        if not token_record:
-            raise InvalidTokenError("Refresh token da het han hoac bi revoke")
-        
-        # Lay user
-        user = await self.user_repo.get_active_user_by_id(token_record.user_id)
-        if not user:
-            raise InvalidTokenError("Nguoi dung khong ton tai")
-        
-        # Revoke token cu (token rotation)
-        await self.token_repo.revoke_token(jti)
-        
-        # Tao access token moi
-        role_code = user.role.code if user.role else "UNKNOWN"
-        new_access_token = create_access_token({
-            "sub": str(user.id),
-            "role_code": role_code,
-            "school_id": user.school_id,
-        })
-        
-        # Tao refresh token moi
-        new_refresh_token_str, new_jti, new_expires_at = create_refresh_token()
-        
-        await self.token_repo.create_token(
-            user_id=user.id,
-            jti=new_jti,
-            expires_at=new_expires_at,
-            user_agent=user_agent,
-            ip_address=ip_address,
-        )
-        
-        user_info = UserInfo(
-            id=user.id,
-            full_name=user.full_name,
-            email=user.email,
-            username=user.username,
-            role=role_code,
-            school_id=user.school_id,
-        )
-        
-        return TokenResponse(
-            access_token=new_access_token,
-            refresh_token=new_refresh_token_str,
-            token_type="bearer",
-            expires_in=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
-            user=user_info,
-        )
-    
-    async def logout(self, refresh_token: str, logout_all: bool = False) -> bool:
-        """
-        Dang xuat nguoi dung.
-        
-        Args:
-            refresh_token: Refresh token can revoke
-            logout_all: Revoke tat ca tokens (dang xuat moi thiet bi)
-            
-        Returns:
-            True neu thanh cong
-        """
-        # Decode token
+        # All sensitive mutations lock the user before changing session rows.
+        user = (await self.session.execute(self.user_query().where(
+            User.id == uid, User.status == "ACTIVE", User.deleted_at.is_(None)
+        ).with_for_update(of=User))).scalar_one_or_none()
+        if not user or (settings.REQUIRE_EMAIL_VERIFICATION and not user.is_email_verified):
+            raise InvalidTokenError("Tai khoan khong the lam moi phien")
+        consumed = (await self.session.execute(update(AuthRefreshToken).where(
+            AuthRefreshToken.jti == sid, AuthRefreshToken.is_revoked.is_(False),
+            AuthRefreshToken.expires_at > func.now()
+        ).values(is_revoked=True, revoked_at=utcnow()).returning(AuthRefreshToken.id))).scalar_one_or_none()
+        if consumed is None:
+            raise InvalidTokenError("Refresh token da het han hoac da su dung")
+        return await self._issue_session(user, user_agent, ip_address)
+
+    async def logout(self, refresh_token, logout_all=False):
         payload = decode_refresh_token(refresh_token)
-        if not payload:
+        sid = payload.get("jti") if payload else None
+        if not isinstance(sid, str):
             return False
-        
-        jti = payload.get("jti")
-        if not jti:
+        uid = (await self.session.execute(select(AuthRefreshToken.user_id).where(
+            AuthRefreshToken.jti == sid, AuthRefreshToken.is_revoked.is_(False),
+            AuthRefreshToken.expires_at > func.now()))).scalar_one_or_none()
+        if uid is None:
             return False
-        
-        # Tim token
-        token_record = await self.token_repo.get_by_jti(jti)
-        if not token_record:
+        await self.session.execute(select(User.id).where(User.id == uid).with_for_update())
+        active = await self.session.scalar(select(AuthRefreshToken.id).where(
+            AuthRefreshToken.jti == sid, AuthRefreshToken.is_revoked.is_(False), AuthRefreshToken.expires_at > func.now()))
+        if active is None:
             return False
-        
-        if logout_all:
-            # Revoke tat ca tokens cua user
-            await self.token_repo.revoke_all_user_tokens(token_record.user_id)
-        else:
-            # Chi revoke token hien tai
-            await self.token_repo.revoke_token(jti)
-        
+        condition = AuthRefreshToken.user_id == uid if logout_all else AuthRefreshToken.jti == sid
+        await self.session.execute(update(AuthRefreshToken).where(condition).values(is_revoked=True, revoked_at=utcnow()))
+        await self.session.commit()
         return True
-    
-    async def change_password(
-        self,
-        user: User,
-        current_password: str,
-        new_password: str,
-        logout_other_devices: bool = True,
-    ) -> bool:
-        """
-        Doi mat khau nguoi dung.
-        
-        Args:
-            user: User hien tai (tu dependency)
-            current_password: Mat khau hien tai
-            new_password: Mat khau moi
-            logout_other_devices: Revoke cac tokens khac
-            
-        Returns:
-            True neu thanh cong
-            
-        Raises:
-            InvalidCredentialsError: Sai mat khau hien tai
-        """
-        # Kiem tra mat khau hien tai
-        if not user.password_hash or not verify_password(current_password, user.password_hash):
+
+    async def change_password(self, user, current_password, new_password, logout_other_devices=True):
+        locked = (await self.session.execute(self.user_query().where(User.id == user.id)
+                  .with_for_update(of=User).execution_options(populate_existing=True))).scalar_one()
+        if not locked.password_hash or not await asyncio.to_thread(verify_password, current_password, locked.password_hash):
             raise InvalidCredentialsError("Mat khau hien tai khong dung")
-        
-        # Hash va cap nhat mat khau moi
-        new_hash = hash_password(new_password)
-        await self.user_repo.update_password_hash(user.id, new_hash)
-        
-        # Revoke cac tokens khac neu can
-        if logout_other_devices:
-            await self.token_repo.revoke_all_user_tokens(user.id)
-        
+        locked.password_hash = await asyncio.to_thread(hash_password, new_password)
+        # Every password change invalidates all sessions, including the current one.
+        await revoke_user_sessions(self.session, locked.id)
+        await self.session.execute(update(AccountActionToken).where(AccountActionToken.user_id == locked.id)
+                                   .values(used_at=utcnow()))
+        await self.session.commit()
         return True
-    
-    async def forgot_password(self, email: str) -> str | None:
-        """
-        Tao reset token cho forgot password.
-        
-        Args:
-            email: Email nguoi dung
-            
-        Returns:
-            Reset token neu user ton tai, None neu khong
-            
-        Note:
-            Khong raise exception neu email khong ton tai (bao mat)
-        """
-        user = await self.user_repo.get_by_email(email)
-        if not user or user.status != "ACTIVE":
-            return None
-        
-        # Vo hieu hoa cac tokens cu
-        await self.reset_repo.invalidate_user_tokens(user.id)
-        
-        # Tao token moi
-        token = generate_reset_token()
-        expires_at = datetime.utcnow() + timedelta(hours=settings.PASSWORD_RESET_EXPIRE_HOURS)
-        
-        await self.reset_repo.create_token(
-            user_id=user.id,
-            token=token,
-            expires_at=expires_at,
-        )
-        
-        return token
-    
-    async def reset_password(self, token: str, new_password: str) -> bool:
-        """
-        Reset mat khau bang token.
-        
-        Args:
-            token: Reset token
-            new_password: Mat khau moi
-            
-        Returns:
-            True neu thanh cong
-            
-        Raises:
-            InvalidTokenError: Token khong hop le
-        """
-        # Tim token hop le
-        token_record = await self.reset_repo.get_valid_token(token)
-        if not token_record:
-            raise InvalidTokenError("Token khong hop le hoac da het han")
-        
-        # Cap nhat mat khau
-        new_hash = hash_password(new_password)
-        await self.user_repo.update_password_hash(token_record.user_id, new_hash)
-        
-        # Danh dau token da su dung
-        await self.reset_repo.mark_as_used(token)
-        
-        # Revoke tat ca refresh tokens
-        await self.token_repo.revoke_all_user_tokens(token_record.user_id)
-        
+
+    async def request_account_email(self, email, purpose):
+        if not settings.EMAIL_ENABLED or not settings.RESEND_API_KEY:
+            raise EmailUnavailableError("Email chua duoc cau hinh")
+        user = (await self.session.execute(self.user_query().where(
+            func.lower(User.email) == email.lower(), User.status == "ACTIVE", User.deleted_at.is_(None)
+        ).with_for_update(of=User))).scalar_one_or_none()
+        if not user or (purpose == "verify" and user.is_email_verified):
+            return
+        recent = (await self.session.execute(select(AccountActionToken.id).where(
+            AccountActionToken.user_id == user.id, AccountActionToken.purpose == purpose,
+            AccountActionToken.created_at > utcnow() - timedelta(seconds=settings.AUTH_EMAIL_COOLDOWN_SECONDS)
+        ).limit(1))).scalar_one_or_none()
+        if recent:
+            return
+        await self.session.execute(update(AccountActionToken).where(
+            AccountActionToken.user_id == user.id, AccountActionToken.purpose == purpose
+        ).values(used_at=utcnow()))
+        raw = secrets.token_urlsafe(32)
+        hours = settings.PASSWORD_RESET_EXPIRE_HOURS if purpose == "reset" else settings.EMAIL_VERIFY_EXPIRE_HOURS
+        record = AccountActionToken(user_id=user.id, email=user.email, purpose=purpose,
+                                    token_hash=token_digest(raw), expires_at=utcnow() + timedelta(hours=hours))
+        self.session.add(record)
+        await self.session.commit()
+        # Fragment is not sent to the web server in access logs.
+        link = settings.PUBLIC_WEB_URL.rstrip("/") + "/#" + urlencode({"auth": purpose, "token": raw})
+        subject = "Dat lai mat khau Calmi" if purpose == "reset" else "Xac thuc email Calmi"
+        html = f'<p>{subject}</p><p><a href="{escape(link, quote=True)}">Tiep tuc</a></p><p>Lien ket het han sau {hours} gio. Neu khong yeu cau, hay bo qua email nay.</p>'
+        try:
+            result = await asyncio.to_thread(get_email_service().send, user.email, subject, html)
+            if not result or not result.get("id"):
+                raise RuntimeError("Email delivery not accepted")
+        except Exception:
+            # Do not log raw token, URL, recipient or provider error bodies.
+            logger.error("Account email delivery failed; check provider configuration")
+            await self.session.execute(update(AccountActionToken).where(
+                AccountActionToken.id == record.id).values(used_at=utcnow()))
+            await self.session.commit()
+
+    async def forgot_password(self, email):
+        await self.request_account_email(email, "reset")
+
+    async def consume_account_token(self, token, purpose, new_password=None):
+        digest = token_digest(token)
+        uid = (await self.session.execute(select(AccountActionToken.user_id).where(
+            AccountActionToken.token_hash == digest, AccountActionToken.purpose == purpose))).scalar_one_or_none()
+        if uid is None:
+            raise InvalidTokenError("Lien ket khong hop le hoac da het han")
+        user = (await self.session.execute(self.user_query().where(
+            User.id == uid, User.status == "ACTIVE", User.deleted_at.is_(None)
+        ).with_for_update(of=User))).scalar_one_or_none()
+        if not user:
+            raise InvalidTokenError("Lien ket khong hop le hoac da het han")
+        record = (await self.session.execute(select(AccountActionToken).where(
+            AccountActionToken.token_hash == digest, AccountActionToken.purpose == purpose,
+            AccountActionToken.used_at.is_(None), AccountActionToken.expires_at > func.now(),
+            AccountActionToken.email == user.email
+        ).with_for_update())).scalar_one_or_none()
+        if not record:
+            raise InvalidTokenError("Lien ket khong hop le hoac da het han")
+        record.used_at = utcnow()
+        if purpose == "reset":
+            user.password_hash = await asyncio.to_thread(hash_password, new_password)
+            await revoke_user_sessions(self.session, uid)
+            await self.session.execute(update(AccountActionToken).where(
+                AccountActionToken.user_id == uid, AccountActionToken.purpose == "reset"
+            ).values(used_at=utcnow()))
+        else:
+            user.is_email_verified = True
+        await self.session.commit()
         return True
+
+    async def reset_password(self, token, new_password):
+        return await self.consume_account_token(token, "reset", new_password)
+
+    async def verify_email(self, token):
+        return await self.consume_account_token(token, "verify")

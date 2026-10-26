@@ -11,18 +11,17 @@ RUN apt-get update && apt-get install -y \
     && rm -rf /var/lib/apt/lists/*
 
 # Copy requirements first (for better caching)
-COPY requirements.txt .
+COPY requirements.txt requirements.lock ./
 
 # Install Python dependencies
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.lock
 
 # Copy application code
 COPY . .
 
 # Create storage directory and subdirectories
 RUN mkdir -p /app/storage/anonymized /app/storage/reports /app/storage/uploads && \
-    chmod -R 777 /app/storage
+    chmod -R 750 /app/storage
 
 # Create non-root user
 RUN useradd -m -u 1000 appuser && \

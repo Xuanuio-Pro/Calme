@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
+from app.models.user import User
+from app.core.authorization import require_admin, require_school, require_user_access, role_code, validate_user_assignment
+
 from app.schemas.common import api_error, api_list_response, api_response
 from app.schemas.user import UserCreate, UserListRead, UserRead, UserUpdate
 from app.services.user_service import UserService
@@ -24,17 +28,22 @@ async def list_users(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     service: UserService = Depends(get_user_service),
+    actor: User = Depends(get_current_user),
 ):
     """
     Lay danh sach nguoi dung.
-    
+
     Co the loc theo truong va/hoac vai tro.
     """
+    require_admin(actor)
+    if role_code(actor) != "SYSTEM_ADMIN":
+        school_id = school_id if school_id is not None else actor.school_id
+        require_school(actor, school_id)
     if school_id:
         users = await service.list_users_by_school(school_id, role_id, skip, limit)
     else:
         users = await service.user_repo.get_all(skip, limit)
-    
+
     return api_list_response(
         data=[UserListRead.model_validate(u) for u in users],
         message="Lay danh sach nguoi dung thanh cong",
@@ -45,8 +54,13 @@ async def list_users(
 async def get_user(
     user_id: int,
     service: UserService = Depends(get_user_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay thong tin chi tiet nguoi dung."""
+    target = await service.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "Nguoi dung khong ton tai")
+    require_user_access(actor, target)
     user = await service.get_user(user_id)
     if not user:
         raise HTTPException(
@@ -63,13 +77,15 @@ async def get_user(
 async def create_user(
     data: UserCreate,
     service: UserService = Depends(get_user_service),
+    actor: User = Depends(get_current_user),
 ):
     """
     Tao nguoi dung moi.
-    
+
     Neu co student_profile hoac teacher_profile,
     se tao profile tuong ung.
     """
+    await validate_user_assignment(actor, data, service.session)
     try:
         user = await service.create_user_with_profile(data)
         return api_response(
@@ -89,9 +105,18 @@ async def update_user(
     user_id: int,
     data: UserUpdate,
     service: UserService = Depends(get_user_service),
+    actor: User = Depends(get_current_user),
 ):
     """Cap nhat thong tin nguoi dung."""
-    user = await service.update_user(user_id, data)
+    target = await service.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "Nguoi dung khong ton tai")
+    require_user_access(actor, target, write=True)
+    await validate_user_assignment(actor, data, service.session, target)
+    try:
+        user = await service.update_user(user_id, data)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -107,11 +132,16 @@ async def update_user(
 async def delete_user(
     user_id: int,
     service: UserService = Depends(get_user_service),
+    actor: User = Depends(get_current_user),
 ):
     """
     Xoa nguoi dung (soft delete).
     Thay vi xoa han, nguoi dung se bi danh dau da xoa.
     """
+    target = await service.get_user(user_id)
+    if not target:
+        raise HTTPException(404, "Nguoi dung khong ton tai")
+    require_user_access(actor, target, write=True)
     success = await service.delete_user(user_id)
     if not success:
         raise HTTPException(

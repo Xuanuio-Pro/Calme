@@ -3,6 +3,7 @@ Report Routing Service - Route reports to destinations.
 Handles in-app notifications and email sending with AI analysis and attachments.
 """
 from datetime import datetime
+import asyncio
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -22,14 +23,14 @@ class ReportRoutingService:
     Service to route reports to their destinations.
     Includes AI analysis and attachments in emails.
     """
-    
+
     def __init__(self, session: AsyncSession):
         self.session = session
         self.dest_repo = ReportDestinationRepository(session)
         self.attach_repo = ReportAttachmentRepository(session)
         self.notif_repo = NotificationRepository(session)
         self.email_service = get_email_service()
-    
+
     async def route_report(
         self,
         report: Report,
@@ -48,9 +49,9 @@ class ReportRoutingService:
                 await self.dest_repo.update_status(
                     dest.id,
                     status="FAILED",
-                    error=str(e),
+                    error="Delivery failed; check server/provider configuration",
                 )
-    
+
     async def _route_to_internal_user(
         self,
         report: Report,
@@ -60,11 +61,11 @@ class ReportRoutingService:
         """Route to internal user via in-app notification."""
         if not dest.destination_user_id:
             raise ValueError("destination_user_id is required")
-        
+
         content = f"Bạn có một báo cáo mới cần xử lý. Mức độ: {report.severity_level}."
         if ai_result and ai_result.receiver_guidance:
             content += f"\n\n🤖 Hướng dẫn: {ai_result.receiver_guidance}"
-        
+
         await self.notif_repo.create({
             "user_id": dest.destination_user_id,
             "type": "REPORT_RECEIVED",
@@ -72,9 +73,9 @@ class ReportRoutingService:
             "content": content,
             "is_read": False,
         })
-        
+
         await self.dest_repo.update_status(dest.id, status="SENT")
-    
+
     async def _route_to_support_org(
         self,
         report: Report,
@@ -82,7 +83,7 @@ class ReportRoutingService:
     ) -> None:
         """Route to support organization."""
         await self.dest_repo.update_status(dest.id, status="SENT")
-    
+
     async def _route_to_email(
         self,
         report: Report,
@@ -92,13 +93,13 @@ class ReportRoutingService:
         """Route to external email with attachments."""
         if not dest.destination_email:
             raise ValueError("destination_email is required")
-        
+
         incident_type_name = report.incident_type.name if report.incident_type else "Báo cáo"
         content_preview = report.content[:500] if report.content else ""
-        
+
         risk_type = ai_result.risk_type if ai_result else "OTHER"
         receiver_guidance = ai_result.receiver_guidance if ai_result else "Vui lòng xem xét."
-        
+
         # Get attachments
         email_attachments = []
         attachments = await self.attach_repo.list_by_report(report.id)
@@ -111,9 +112,9 @@ class ReportRoutingService:
                     "mime_type": att.file.mime_type or "application/octet-stream",
                     "cid": f"att_{att.file.id}",
                 })
-        
+
         try:
-            result = self.email_service.send_report_notification(
+            result = await asyncio.to_thread(self.email_service.send_report_notification,
                 to=dest.destination_email,
                 report_id=report.id,
                 incident_type=incident_type_name,
@@ -123,8 +124,8 @@ class ReportRoutingService:
                 receiver_guidance=receiver_guidance,
                 attachments=email_attachments if email_attachments else None,
             )
-            
-            if result:
+
+            if result and result.get("id"):
                 await self.dest_repo.update_status(dest.id, status="SENT")
             else:
                 await self.dest_repo.update_status(
@@ -136,6 +137,6 @@ class ReportRoutingService:
             await self.dest_repo.update_status(
                 dest.id,
                 status="FAILED",
-                error=str(e),
+                error="Delivery failed; check server/provider configuration",
             )
             raise

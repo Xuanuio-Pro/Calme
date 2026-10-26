@@ -3,6 +3,7 @@ Email Service - Using Resend API.
 Supports embedding images as attachments.
 """
 import base64
+from html import escape
 from pathlib import Path
 
 import resend
@@ -17,15 +18,15 @@ class EmailService:
     Service gửi email sử dụng Resend API.
     Hỗ trợ nhúng ảnh inline.
     """
-    
+
     def __init__(self):
         self.from_email = settings.EMAIL_FROM or "Calmi <onboarding@resend.dev>"
         self.enabled = settings.EMAIL_ENABLED
         self.resend_api_key = settings.RESEND_API_KEY
-        
+
         if self.resend_api_key:
             resend.api_key = self.resend_api_key
-    
+
     def send(
         self,
         to: str | list[str],
@@ -35,7 +36,7 @@ class EmailService:
     ) -> dict | None:
         """
         Gửi email qua Resend.
-        
+
         Args:
             to: Email người nhận
             subject: Tiêu đề
@@ -43,22 +44,22 @@ class EmailService:
             attachments: List of {"path": str, "filename": str}
         """
         if not self.enabled:
-            print(f"[EMAIL DISABLED] Would send to {to}: {subject}")
+            print("[EMAIL DISABLED]")
             return None
-        
+
         if not self.resend_api_key:
             print(f"[EMAIL ERROR] No Resend API key")
             return None
-        
+
         recipients = to if isinstance(to, list) else [to]
-        
+
         params = {
             "from": self.from_email,
             "to": recipients,
             "subject": subject,
             "html": html,
         }
-        
+
         # Add attachments
         if attachments:
             resend_attachments = []
@@ -73,11 +74,11 @@ class EmailService:
                     })
             if resend_attachments:
                 params["attachments"] = resend_attachments
-        
+
         response = resend.Emails.send(params)
-        print(f"[EMAIL SENT] To: {to}, ID: {response.get('id')}")
+        print("[EMAIL SENT] Provider accepted message")
         return {"status": "sent", "id": response.get("id"), "to": recipients}
-    
+
     def _format_guidance_to_list(self, guidance: str) -> str:
         """
         Convert guidance text với bullet points thành HTML ul/li list.
@@ -88,11 +89,12 @@ class EmailService:
         """
         if not guidance:
             return '<p style="color: #333; margin: 0;">Không có hướng dẫn.</p>'
-        
+
         # Split by newlines
+        guidance = escape(guidance)
         lines = guidance.strip().split('\n')
         items = []
-        
+
         for line in lines:
             line = line.strip()
             if not line:
@@ -105,18 +107,18 @@ class EmailService:
             elif line[0].isdigit() and '. ' in line[:4]:
                 line = line.split('. ', 1)[1] if '. ' in line else line
             items.append(line)
-        
+
         if not items:
             return f'<p style="color: #333; margin: 0;">{guidance}</p>'
-        
+
         # Build HTML list with inline styles for email compatibility
         list_html = '<ul style="margin: 0; padding-left: 20px; color: #333;">'
         for item in items:
             list_html += f'<li style="margin-bottom: 8px; line-height: 1.5;">{item}</li>'
         list_html += '</ul>'
-        
+
         return list_html
-    
+
     def send_report_notification(
         self,
         to: str,
@@ -140,15 +142,15 @@ class EmailService:
         """
         # Determine if emergency
         is_urgent = severity in ["HIGH", "EMERGENCY"]
-        
+
         # Subject with urgency prefix
         urgency_prefix = "[KHẨN CẤP] " if is_urgent else ""
         subject = f"{urgency_prefix}BÁO CÁO BẠO LỰC HỌC ĐƯỜNG - Mã #{report_id}"
-        
+
         # Severity display
         severity_display = "NGUY CẤP / CAO" if is_urgent else severity
         severity_color = "#C41E3A" if is_urgent else "#1a73e8"
-        
+
         # Risk type Vietnamese
         risk_type_vn = {
             "SELF_HARM": "Tự gây thương tích",
@@ -160,30 +162,40 @@ class EmailService:
             "EXCLUSION": "Cô lập xã hội",
             "OTHER": "Khác",
         }.get(risk_type, incident_type)
-        
+
         # Receiver greeting
         receiver_greeting = receiver_name or "Cơ quan chức năng"
-        
+
         # School name
         school_display = school_name or "Trường học"
-        
+
         # Location display
         location_display = location or "(Chưa cung cấp)"
-        
+
         # Time display
         time_display = submitted_at or "(Chưa xác định)"
-        
+
         # Reporter info (anonymized)
         reporter_display = reporter_info or "(Ẩn danh)"
-        
+
+        # Every value below is interpolated into HTML, including report text.
+        receiver_greeting = escape(receiver_greeting)
+        school_display = escape(school_display)
+        location_display = escape(location_display)
+        time_display = escape(time_display)
+        reporter_display = escape(reporter_display)
+        risk_type_vn = escape(risk_type_vn)
+        severity_display = escape(severity_display)
+        content_preview = escape(content_preview)
+
         # Convert receiver_guidance to HTML list
         guidance_html = self._format_guidance_to_list(receiver_guidance)
-        
+
         # Attachments note
         attachments_note = ""
         if attachments and len(attachments) > 0:
             attachments_note = f'<p style="font-size: 12px; color: #666; margin-top: 16px;">* Các tệp bằng chứng (hình ảnh/video) đã được đính kèm theo email này.</p>'
-        
+
         html = f"""
         <!DOCTYPE html>
         <html>
@@ -196,7 +208,7 @@ class EmailService:
                 <tr>
                     <td align="center">
                         <table width="600" cellpadding="0" cellspacing="0" style="background-color: #ffffff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 8px rgba(0,0,0,0.1);">
-                            
+
                             <!-- Header đỏ -->
                             <tr>
                                 <td style="background-color: #C41E3A; padding: 24px; text-align: center;">
@@ -208,7 +220,7 @@ class EmailService:
                                     </p>
                                 </td>
                             </tr>
-                            
+
                             <!-- Greeting -->
                             <tr>
                                 <td style="padding: 24px 24px 16px 24px;">
@@ -216,12 +228,12 @@ class EmailService:
                                         <strong>Kính gửi:</strong> {receiver_greeting},
                                     </p>
                                     <p style="margin: 0; color: #333; font-size: 14px; line-height: 1.6;">
-                                        Chúng tôi là đội ngũ quản trị ứng dụng <strong>Calmi</strong> - Nền tảng hỗ trợ phòng chống bạo lực học đường. 
+                                        Chúng tôi là đội ngũ quản trị ứng dụng <strong>Calmi</strong> - Nền tảng hỗ trợ phòng chống bạo lực học đường.
                                         Hệ thống vừa ghi nhận một báo cáo có mức độ rủi ro <span style="color: #C41E3A; font-weight: bold;">CAO</span> cần sự can thiệp kịp thời.
                                     </p>
                                 </td>
                             </tr>
-                            
+
                             <!-- 1. Thông tin báo cáo -->
                             <tr>
                                 <td style="padding: 0 24px 16px 24px;">
@@ -261,7 +273,7 @@ class EmailService:
                                     </table>
                                 </td>
                             </tr>
-                            
+
                             <!-- 2. Nội dung chi tiết -->
                             <tr>
                                 <td style="padding: 0 24px 16px 24px;">
@@ -275,7 +287,7 @@ class EmailService:
                                     </div>
                                 </td>
                             </tr>
-                            
+
                             <!-- 3. Thông tin đối tượng -->
                             <tr>
                                 <td style="padding: 0 24px 16px 24px;">
@@ -298,7 +310,7 @@ class EmailService:
                                     </table>
                                 </td>
                             </tr>
-                            
+
                             <!-- 4. Đề xuất phối hợp -->
                             <tr>
                                 <td style="padding: 0 24px 16px 24px;">
@@ -312,7 +324,7 @@ class EmailService:
                                     {attachments_note}
                                 </td>
                             </tr>
-                            
+
                             <!-- Hotline -->
                             <tr>
                                 <td style="padding: 16px 24px; text-align: center; border-top: 1px solid #e0e0e0;">
@@ -324,7 +336,7 @@ class EmailService:
                                     </a>
                                 </td>
                             </tr>
-                            
+
                             <!-- Footer -->
                             <tr>
                                 <td style="padding: 20px 24px; background-color: #f5f5f5; text-align: center;">
@@ -339,7 +351,7 @@ class EmailService:
                                     </p>
                                 </td>
                             </tr>
-                            
+
                         </table>
                     </td>
                 </tr>
@@ -347,7 +359,7 @@ class EmailService:
         </body>
         </html>
         """
-        
+
         return self.send(to=to, subject=subject, html=html, attachments=attachments)
 
 

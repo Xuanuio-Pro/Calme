@@ -5,6 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
+from app.core.deps import get_current_user
+from app.models.user import User
+from app.core.authorization import require_admin, require_school, require_user_access, role_code, validate_user_assignment
+
 from app.schemas.common import api_error, api_list_response, api_response
 from app.schemas.emergency_contact import (
     EmergencyContactCreate,
@@ -29,17 +33,22 @@ async def get_contacts_for_location(
     district: str | None = Query(None, description="Quan/Huyen"),
     school_id: int | None = Query(None, description="ID truong hoc"),
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """
     Lay danh sach lien he khan cap cho vi tri cu the.
-    
+
     Dung cho tinh nang SOS - tra ve cac lien he:
     - Lien he quoc gia (111)
     - Lien he cua truong (neu co)
     - Lien he trong vung
-    
+
     Ket qua sap xep theo do uu tien.
     """
+    if school_id is not None:
+        require_school(actor, school_id)
+    else:
+        school_id = actor.school_id
     contacts = await service.get_available_for_location(province, district, school_id)
     return api_list_response(
         data=[EmergencyContactRead.model_validate(c) for c in contacts],
@@ -51,8 +60,10 @@ async def get_contacts_for_location(
 async def get_contacts_by_school(
     school_id: int,
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay danh sach lien he khan cap cua truong."""
+    require_school(actor, school_id)
     contacts = await service.list_by_school(school_id)
     return api_list_response(
         data=[EmergencyContactRead.model_validate(c) for c in contacts],
@@ -66,9 +77,11 @@ async def get_contacts_by_type(
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay danh sach lien he theo loai (NATIONAL_111, POLICE, ...)."""
     contacts = await service.list_by_type(contact_type, skip, limit)
+    contacts = [c for c in contacts if c.school_id is None or (actor.school_id is not None and c.school_id == actor.school_id) or role_code(actor) == "SYSTEM_ADMIN"]
     return api_list_response(
         data=[EmergencyContactRead.model_validate(c) for c in contacts],
         message=f"Lay danh sach lien he loai {contact_type} thanh cong",
@@ -79,8 +92,14 @@ async def get_contacts_by_type(
 async def get_contact(
     contact_id: int,
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """Lay thong tin chi tiet lien he khan cap."""
+    target = await service.get_contact(contact_id)
+    if not target:
+        raise HTTPException(404, "Lien he khong ton tai")
+    if target.school_id is not None:
+        require_school(actor, target.school_id)
     contact = await service.get_contact(contact_id)
     if not contact:
         raise HTTPException(
@@ -97,8 +116,11 @@ async def get_contact(
 async def create_contact(
     data: EmergencyContactCreate,
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """Tao lien he khan cap moi."""
+    require_admin(actor)
+    require_school(actor, data.school_id)
     contact = await service.create_contact(data)
     return api_response(
         data=EmergencyContactRead.model_validate(contact),
@@ -112,8 +134,16 @@ async def update_contact(
     contact_id: int,
     data: EmergencyContactUpdate,
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """Cap nhat lien he khan cap."""
+    require_admin(actor)
+    target = await service.get_contact(contact_id)
+    if not target:
+        raise HTTPException(404, "Lien he khong ton tai")
+    require_school(actor, target.school_id)
+    if "school_id" in data.model_fields_set:
+        require_school(actor, data.school_id)
     contact = await service.update_contact(contact_id, data)
     if not contact:
         raise HTTPException(
@@ -130,8 +160,14 @@ async def update_contact(
 async def delete_contact(
     contact_id: int,
     service: EmergencyContactService = Depends(get_emergency_service),
+    actor: User = Depends(get_current_user),
 ):
     """Xoa lien he khan cap."""
+    require_admin(actor)
+    target = await service.get_contact(contact_id)
+    if not target:
+        raise HTTPException(404, "Lien he khong ton tai")
+    require_school(actor, target.school_id)
     success = await service.delete_contact(contact_id)
     if not success:
         raise HTTPException(

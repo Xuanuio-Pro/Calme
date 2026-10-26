@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 class User(Base, TimestampMixin, SoftDeleteMixin):
     """
     Bang users - Luu tru thong tin nguoi dung.
-    
+
     Attributes:
         id: Khoa chinh
         school_id: Truong hoc (co the null voi System Admin)
@@ -38,10 +38,13 @@ class User(Base, TimestampMixin, SoftDeleteMixin):
         last_login_at: Thoi gian dang nhap gan nhat
     """
     __tablename__ = "users"
-    
+
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    support_org_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("support_organizations.id", ondelete="SET NULL"), nullable=True,
+    )
     school_id: Mapped[int | None] = mapped_column(
-        BigInteger, 
+        BigInteger,
         ForeignKey("schools.id", ondelete="SET NULL"),
         nullable=True,
     )
@@ -62,7 +65,7 @@ class User(Base, TimestampMixin, SoftDeleteMixin):
         DateTime(timezone=True),
         nullable=True,
     )
-    
+
     # Relationships
     school: Mapped["School | None"] = relationship(
         "School",
@@ -105,7 +108,7 @@ class User(Base, TimestampMixin, SoftDeleteMixin):
         lazy="selectin",
         cascade="all, delete-orphan",
     )
-    
+
     def __repr__(self) -> str:
         return f"<User(id={self.id}, username='{self.username}')>"
 
@@ -114,7 +117,7 @@ class StudentProfile(Base, TimestampMixin):
     """
     Bang student_profiles - Thong tin bo sung cho hoc sinh.
     Quan he 1-1 voi User co role STUDENT.
-    
+
     Attributes:
         user_id: Khoa ngoai toi bang users (unique)
         date_of_birth: Ngay sinh
@@ -124,7 +127,7 @@ class StudentProfile(Base, TimestampMixin):
         guardian_phone: So dien thoai phu huynh
     """
     __tablename__ = "student_profiles"
-    
+
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
@@ -141,7 +144,7 @@ class StudentProfile(Base, TimestampMixin):
     )
     guardian_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     guardian_phone: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    
+
     # Relationships
     user: Mapped["User"] = relationship(
         "User",
@@ -153,7 +156,7 @@ class StudentProfile(Base, TimestampMixin):
         back_populates="students",
         lazy="selectin",
     )
-    
+
     def __repr__(self) -> str:
         return f"<StudentProfile(user_id={self.user_id})>"
 
@@ -162,14 +165,14 @@ class TeacherProfile(Base, TimestampMixin):
     """
     Bang teacher_profiles - Thong tin bo sung cho giao vien/tu van vien.
     Quan he 1-1 voi User co role TEACHER hoac COUNSELOR.
-    
+
     Attributes:
         user_id: Khoa ngoai toi bang users (unique)
         position: Chuc vu (Giao vien chu nhiem, Tu van vien)
         specialization: Chuyen mon (Tam ly, Toan, Van)
     """
     __tablename__ = "teacher_profiles"
-    
+
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
@@ -179,13 +182,13 @@ class TeacherProfile(Base, TimestampMixin):
     )
     position: Mapped[str | None] = mapped_column(String(100), nullable=True)
     specialization: Mapped[str | None] = mapped_column(String(255), nullable=True)
-    
+
     # Relationships
     user: Mapped["User"] = relationship(
         "User",
         back_populates="teacher_profile",
         lazy="selectin",
     )
-    
+
     def __repr__(self) -> str:
         return f"<TeacherProfile(user_id={self.user_id})>"

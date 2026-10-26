@@ -1,0 +1,61 @@
+"""Shared tenant boundaries. A missing school is never a global permission."""
+from fastapi import HTTPException
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.models.role import Role
+from app.models.user import User
+
+
+def role_code(user: User) -> str:
+    return user.role.code if user.role else ""
+
+
+def require_admin(user: User):
+    if role_code(user) not in {"SYSTEM_ADMIN", "SCHOOL_ADMIN"}:
+        raise HTTPException(403, "Ban khong co quyen quan tri")
+
+
+def require_school(user: User, school_id: int | None):
+    if role_code(user) == "SYSTEM_ADMIN":
+        return
+    if user.school_id is None or school_id is None or user.school_id != school_id:
+        raise HTTPException(403, "Khong duoc truy cap du lieu ngoai truong")
+
+
+def require_user_access(actor: User, target: User, *, write=False):
+    if role_code(actor) == "SYSTEM_ADMIN":
+        return
+    if not write and actor.id == target.id:
+        return
+    require_admin(actor)
+    require_school(actor, target.school_id)
+    if role_code(target) not in {"STUDENT", "TEACHER", "COUNSELOR"}:
+        raise HTTPException(403, "Chi quan tri he thong duoc quan ly tai khoan quan tri")
+
+
+async def validate_user_assignment(actor: User, data, db: AsyncSession, existing=None):
+    require_admin(actor)
+    fields = data.model_dump(exclude_unset=True)
+    school_id = fields.get("school_id", existing.school_id if existing else None)
+    require_school(actor, school_id)
+    rid = fields.get("role_id", existing.role_id if existing else None)
+    role = await db.get(Role, rid) if rid else None
+    if not role:
+        raise HTTPException(422, "Vai tro khong hop le")
+    if role_code(actor) != "SYSTEM_ADMIN":
+        if role.code not in {"STUDENT", "TEACHER", "COUNSELOR"} or "support_org_id" in fields:
+            raise HTTPException(403, "Khong duoc cap quyen quan tri/to chuc")
+    org_id = fields.get("support_org_id", existing.support_org_id if existing else None)
+    if role.code == "ORGANIZATION":
+        from app.models.support_organization import SupportOrganization
+        org = await db.get(SupportOrganization, org_id) if org_id else None
+        if not org or not org.is_active:
+            raise HTTPException(422, "Tai khoan to chuc can lien ket to chuc dang hoat dong")
+    elif org_id is not None:
+        raise HTTPException(422, "Chi vai tro ORGANIZATION duoc lien ket to chuc")
+    profile = getattr(data, "student_profile", None)
+    if profile and profile.class_id:
+        from app.models.class_ import Class
+        classroom = await db.get(Class, profile.class_id)
+        if not classroom or classroom.school_id != school_id:
+            raise HTTPException(422, "Lop hoc khong thuoc truong da chon")
