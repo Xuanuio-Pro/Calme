@@ -1,5 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { API_BASE_URL } from '../api/baseUrl';
+
+const voiceErrorMessage = (err) => {
+    if (err?.message === 'AI_UNAVAILABLE') return 'Trò chuyện bằng giọng nói đang tạm ngưng. Bạn thử nhắn tin hoặc quay lại sau nhé.';
+    if (err?.name === 'NotAllowedError') return 'Bạn chưa cho phép Calmi dùng micro.';
+    return err?.message || 'Không kết nối được. Bạn thử lại nhé.';
+};
 import { authenticatedFetch } from '../api/client';
 
 const VoiceChat = ({ onBack }) => {
@@ -11,6 +17,7 @@ const VoiceChat = ({ onBack }) => {
 
     const pcRef = useRef(null);
     const dcRef = useRef(null);
+    const streamRef = useRef(null);
     const audioRef = useRef(null);
     const [isSecureContext, setIsSecureContext] = useState(true);
     const [useRealtimeAPI, setUseRealtimeAPI] = useState(true);
@@ -89,6 +96,7 @@ const VoiceChat = ({ onBack }) => {
             // Get microphone access
             console.log('[VoiceChat] Requesting microphone...');
             const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            streamRef.current = stream;
             pc.addTrack(stream.getTracks()[0]);
             console.log('[VoiceChat] ✓ Microphone access granted');
 
@@ -224,9 +232,8 @@ const VoiceChat = ({ onBack }) => {
 
         } catch (err) {
             console.error('[VoiceChat] Connection failed:', err);
-            setError(err.message);
-            setStatus('idle');
-            disconnect();
+            disconnect(); // clears error, so set the message afterwards
+            setError(voiceErrorMessage(err));
         }
     };
 
@@ -242,6 +249,12 @@ const VoiceChat = ({ onBack }) => {
         if (pcRef.current) {
             pcRef.current.close();
             pcRef.current = null;
+        }
+
+        // Closing the peer connection does not release the microphone
+        if (streamRef.current) {
+            streamRef.current.getTracks().forEach(track => track.stop());
+            streamRef.current = null;
         }
 
         if (audioRef.current) {
