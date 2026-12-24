@@ -327,6 +327,12 @@ class PortalAdminTests(PortalCase):
         data = await self.get('/admin/overview', 'system')
         self.assertEqual((data['schools'], data['students'], data['teachers']), (2, 3, 4))
         self.assertEqual(data['ai'], {'configured': False, 'provider': None, 'model': None})
+        for provider, key in (('gemini', 'GEMINI_API_KEY'), ('openai', 'OPENAI_API_KEY')):
+            with patch.multiple(settings, AI_PROVIDER=provider, **{key: 'secret-key-value'}):
+                body = await self.call('GET', '/admin/overview', 'system')
+                self.assertEqual((body['data']['ai']['configured'], body['data']['ai']['provider']), (True, provider))
+                self.assertIsInstance(body['data']['ai']['model'], str)
+                self.assertNotIn('secret-key-value', json.dumps(body))
 
 
 if __name__ == '__main__':

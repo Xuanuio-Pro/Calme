@@ -73,13 +73,12 @@ async def overview(start: date | None = Query(None, alias="from"), end: date | N
                               AND m.mood_date BETWEEN :start AND :end)) AS active_users
         FROM users u JOIN roles r ON r.id = u.role_id WHERE u.deleted_at IS NULL AND u.status = 'ACTIVE'
     """), {"start": f.start, "end": f.end})).mappings().one()
-    settings = get_settings()
-    provider = resolve_chat_provider()
-    model = {"openai": settings.OPENAI_MODEL, "gemini": settings.GEMINI_MODEL, "custom": settings.CUSTOM_AI_MODEL}
+    provider = resolve_chat_provider()  # holds the API key: pick fields, never return it whole
     return api_response(data={
         **row,
-        "ai": {"configured": provider is not None, "provider": provider, "model": model.get(provider)},
-        "email": {"enabled": settings.EMAIL_ENABLED},
+        "ai": {"configured": provider is not None, "provider": provider.name if provider else None,
+               "model": provider.model if provider else None},
+        "email": {"enabled": get_settings().EMAIL_ENABLED},
     })
 
 
