@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { useMood } from '../contexts/MoodContext';
-import { moodOptions } from '../services/moodService';
+import { moodImage, moodOptions } from '../services/moodService';
+import { useBackHandler } from '../hooks/useBackHandler';
 import { motion, AnimatePresence } from 'framer-motion';
 import MoodChart from '../components/MoodChart';
 
@@ -8,6 +9,7 @@ const MoodHistory = ({ onBack }) => {
     const { moodHistory, streak, moodStats } = useMood();
     const [currentDate, setCurrentDate] = useState(new Date());
     const [selectedEntry, setSelectedEntry] = useState(null);
+    useBackHandler(!!selectedEntry, () => setSelectedEntry(null));
 
     const dominantMood = useMemo(() => {
         if (!moodStats.length) return null;
@@ -91,12 +93,7 @@ const MoodHistory = ({ onBack }) => {
             return (
                 <div className="w-full h-full flex items-center justify-center cursor-pointer active:scale-90 transition-transform">
                     {
-                        option?.emoji === 'excellent' ? <img src="/assets/e9.png" alt="excellent" className="w-8 filter drop-shadow-sm" /> :
-                            option?.emoji === 'happy' ? <img src="/assets/e2.png" alt="happy" className="w-8 filter drop-shadow-sm" /> :
-                                option?.emoji === 'normal' ? <img src="/assets/e8.png" alt="normal" className="w-8 filter drop-shadow-sm" /> :
-                                    option?.emoji === 'sad' ? <img src="/assets/e5.png" alt="sad" className="w-8 filter drop-shadow-sm" /> :
-                                        option?.emoji === 'angry' ? <img src="/assets/e7.png" alt="angry" className="w-8 filter drop-shadow-sm" /> :
-                                            <span className="text-2xl">{option?.emoji}</span>
+                        <img src={moodImage(option)} alt={option?.label || ''} className="w-8 filter drop-shadow-sm" />
                     }
                 </div>
             );
@@ -144,7 +141,7 @@ const MoodHistory = ({ onBack }) => {
                             </h2>
                         </div>
                         <div className="w-16 h-16 bg-[#FFF4DB] rounded-full flex items-center justify-center text-4xl">
-                            {dominantMood ? <img src={`/assets/${dominantMood.emoji}.png`} alt="Emoji" className="w-full" /> : ''}
+                            {dominantMood ? <img src={moodImage(dominantMood)} alt="" className="w-full" /> : ''}
                         </div>
                     </div>
                     <div className="flex gap-4 relative z-10">
@@ -237,12 +234,7 @@ const MoodHistory = ({ onBack }) => {
                                         (() => {
                                             const opt = moodOptions.find(o => o.value === selectedEntry.value);
                                             return (
-                                                opt?.emoji === 'excellent' ? <img src="/assets/e9.png" alt="excellent" className="w-16 filter drop-shadow-sm" /> :
-                                                    opt?.emoji === 'happy' ? <img src="/assets/e2.png" alt="happy" className="w-16 filter drop-shadow-sm" /> :
-                                                        opt?.emoji === 'normal' ? <img src="/assets/e8.png" alt="normal" className="w-16 filter drop-shadow-sm" /> :
-                                                            opt?.emoji === 'sad' ? <img src="/assets/e5.png" alt="sad" className="w-16 filter drop-shadow-sm" /> :
-                                                                opt?.emoji === 'angry' ? <img src="/assets/e7.png" alt="angry" className="w-16 filter drop-shadow-sm" /> :
-                                                                    <span className="text-6xl">{opt?.emoji || '😐'}</span>
+                                                <img src={moodImage(opt)} alt="" className="w-16 filter drop-shadow-sm" />
                                             );
                                         })()
                                     )}

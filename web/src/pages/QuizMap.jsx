@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useBackHandler } from '../hooks/useBackHandler';
 import { getLevelMap, getLevelDetail, submitQuiz, getProgress } from '../services/quizService';
 
 // ==========================================
@@ -831,6 +832,7 @@ const QuizMap = ({ onBack }) => {
         setQuizResult(null);
         loadData();
     };
+    useBackHandler(view !== 'map', handleBackToMap);
 
     return (
         <div className="flex flex-col h-full bg-gradient-to-b from-[#EBE9FF] to-[#D6F1FF] relative overflow-hidden animate-slide-in">

@@ -8,13 +8,13 @@ const BottomNav = ({ currentView }) => {
         <div className="bg-white rounded-[30px] shadow-[0_10px_40px_rgba(0,0,0,0.08)] px-4 py-3 flex items-center justify-between z-50">
             <NavItem
                 icon={currentView === 'home' ? "/assets/COCO/Bold/Home.svg" : "/assets/COCO/Line/Home.svg"}
-                label="Home"
+                label="Trang chủ"
                 isActive={currentView === 'home'}
                 onClick={() => setView('home')}
             />
             <NavItem
                 icon={currentView === 'calmi-chat' ? "/assets/COCO/Bold/Mobile.svg" : "/assets/COCO/Line/Mobile.svg"}
-                label="Homi AI"
+                label="Calmi AI"
                 isActive={currentView === 'calmi-chat'}
                 onClick={() => setView('calmi-chat')}
             />
@@ -31,13 +31,13 @@ const BottomNav = ({ currentView }) => {
 
             <NavItem
                 icon={currentView === 'education' ? "/assets/COCO/Bold/Star.svg" : "/assets/COCO/Line/Star.svg"}
-                label="Edu"
+                label="Học tập"
                 isActive={currentView === 'education'}
                 onClick={() => setView('education')}
             />
             <NavItem
                 icon={currentView === 'profile' ? "/assets/COCO/Bold/User.svg" : "/assets/COCO/Line/User.svg"}
-                label="Profile"
+                label="Hồ sơ"
                 isActive={currentView === 'profile'}
                 onClick={() => setView('profile')}
             />
@@ -50,7 +50,7 @@ const NavItem = ({ icon, label, onClick, isActive }) => (
         <div className={`transition-all duration-300 ${isActive ? 'opacity-100 scale-110' : 'opacity-50 group-hover:opacity-80'}`}>
             <img src={icon} className="w-7 h-7" alt={label} />
         </div>
-        <span className={`text-[11px] font-bold transition-all duration-300 ${isActive ? 'text-[#363853] opacity-100' : 'text-[#363853] opacity-60'}`}>
+        <span className={`whitespace-nowrap text-[11px] font-bold transition-all duration-300 ${isActive ? 'text-[#363853] opacity-100' : 'text-[#363853] opacity-60'}`}>
             {label}
         </span>
         {isActive && (

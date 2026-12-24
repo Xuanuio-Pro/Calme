@@ -1,396 +1,112 @@
-import React, { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import React, { useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import { checkAnswer, submitExercise } from '../services/educationService';
+import { ListState } from './ui';
 
-/**
- * Duolingo-style Quiz Component
- * Features: Hearts system, Progress bar, Animations, Sound effects simulation
- */
-const DuolingoQuiz = ({ questions, onComplete, onExit }) => {
-    const [currentQuestion, setCurrentQuestion] = useState(0);
-    const [selectedOption, setSelectedOption] = useState(null);
-    const [isChecked, setIsChecked] = useState(false);
-    const [isCorrect, setIsCorrect] = useState(false);
-    const [hearts, setHearts] = useState(5);
-    const [score, setScore] = useState(0);
-    const [showResult, setShowResult] = useState(false);
-    const [streak, setStreak] = useState(0);
-    const [showConfetti, setShowConfetti] = useState(false);
-    const [xpEarned, setXpEarned] = useState(0);
+const HEARTS = 5;
+const big = 'w-full py-4 rounded-2xl font-bold text-lg';
 
-    const currentQ = questions[currentQuestion];
-    const progress = ((currentQuestion) / questions.length) * 100;
+/** One quiz: the server marks every answer, and stores the score at the end. */
+const DuolingoQuiz = ({ quiz, questions, onFinished, onExit }) => {
+    const [index, setIndex] = useState(0);
+    const [selected, setSelected] = useState(null);
+    const [mark, setMark] = useState(null); // { correct, correct_answer, explanation }
+    const [hearts, setHearts] = useState(HEARTS);
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState('');
+    const [result, setResult] = useState(null);
+    const answers = useRef([]);
+    const startedAt = useRef(Date.now());
+    const question = questions[index];
 
-    const handleOptionSelect = (index) => {
-        if (!isChecked) {
-            setSelectedOption(index);
-        }
+    const restart = () => {
+        answers.current = [];
+        startedAt.current = Date.now();
+        setIndex(0); setSelected(null); setMark(null); setHearts(HEARTS); setResult(null); setError('');
+    };
+    const attempt = async (action, message) => {
+        setBusy(true);
+        setError('');
+        try { await action(); } catch { setError(message); } finally { setBusy(false); }
+    };
+    const check = () => attempt(async () => {
+        const answer = question.options[selected];
+        const next = await checkAnswer(quiz.id, question.id, answer);
+        answers.current[index] = answer;
+        setMark(next);
+        if (!next.correct) setHearts(h => h - 1);
+    }, 'Chưa kiểm tra được câu trả lời. Bạn thử lại nhé.');
+    const next = () => {
+        if (hearts <= 0) { setResult({ lost: true }); return; }
+        if (index < questions.length - 1) { setIndex(index + 1); setSelected(null); setMark(null); return; }
+        attempt(async () => {
+            const saved = await submitExercise(quiz.id, answers.current, startedAt.current);
+            setResult(saved);
+            onFinished?.();
+        }, 'Chưa lưu được kết quả. Bạn thử lại nhé.');
     };
 
-    const handleCheck = () => {
-        if (selectedOption === null) return;
+    if (!questions.length) return (
+        <div className="h-full p-6 space-y-4"><ListState empty emptyText="Bài này chưa có câu hỏi." /><button onClick={onExit} className={`${big} bg-gray-100`}>Quay lại</button></div>
+    );
 
-        const correct = selectedOption === currentQ.correct;
-        setIsCorrect(correct);
-        setIsChecked(true);
-
-        if (correct) {
-            setScore(prev => prev + 1);
-            setStreak(prev => prev + 1);
-            setXpEarned(prev => prev + 10 + (streak * 2)); // Bonus XP for streak
-        } else {
-            setHearts(prev => prev - 1);
-            setStreak(0);
-        }
-    };
-
-    const handleContinue = () => {
-        if (hearts <= 0) {
-            // Game over
-            setShowResult(true);
-            return;
-        }
-
-        if (currentQuestion < questions.length - 1) {
-            setCurrentQuestion(prev => prev + 1);
-            setSelectedOption(null);
-            setIsChecked(false);
-            setIsCorrect(false);
-        } else {
-            // Quiz completed
-            setShowConfetti(true);
-            setTimeout(() => {
-                setShowResult(true);
-            }, 1500);
-        }
-    };
-
-    // Confetti particles
-    const Confetti = () => (
-        <div className="fixed inset-0 pointer-events-none z-50 overflow-hidden">
-            {[...Array(50)].map((_, i) => (
-                <motion.div
-                    key={i}
-                    initial={{
-                        x: Math.random() * window.innerWidth,
-                        y: -20,
-                        rotate: 0,
-                        scale: Math.random() * 0.5 + 0.5
-                    }}
-                    animate={{
-                        y: window.innerHeight + 20,
-                        rotate: Math.random() * 360,
-                        x: Math.random() * window.innerWidth
-                    }}
-                    transition={{
-                        duration: Math.random() * 2 + 1,
-                        ease: "linear",
-                        delay: Math.random() * 0.5
-                    }}
-                    className={`absolute w-3 h-3 rounded-sm ${
-                        ['bg-yellow-400', 'bg-green-400', 'bg-pink-400', 'bg-blue-400', 'bg-purple-400'][Math.floor(Math.random() * 5)]
-                    }`}
-                />
-            ))}
+    if (result) return (
+        <div className="flex flex-col h-full items-center justify-center text-center p-6 bg-white text-[#363853]">
+            <div className="text-7xl mb-5" aria-hidden="true">{result.lost ? '💔' : result.score >= 70 ? '🏆' : '🌱'}</div>
+            <h2 className="text-2xl font-bold mb-2">{result.lost ? 'Hết tim rồi!' : result.score >= 70 ? 'Tuyệt vời!' : 'Bạn đã làm xong'}</h2>
+            <p className="text-gray-600 mb-8">{result.lost ? 'Đọc kỹ phần giải thích rồi thử lại nhé.' : `Bạn đúng ${result.correct_answers}/${result.total_questions} câu (${result.score}%).`}</p>
+            <div className="w-full max-w-xs space-y-3">
+                {(result.lost || result.score < 100) && <button onClick={restart} className={`${big} bg-[#3F8F00] text-white`}>Làm lại</button>}
+                <button onClick={onExit} className={`${big} ${result.lost || result.score < 100 ? 'bg-gray-100' : 'bg-[#3F8F00] text-white'}`}>Xong</button>
+            </div>
         </div>
     );
 
-    // Hearts display
-    const Hearts = () => (
-        <div className="flex gap-1">
-            {[...Array(5)].map((_, i) => (
-                <motion.div
-                    key={i}
-                    initial={false}
-                    animate={{
-                        scale: i < hearts ? 1 : 0.8,
-                        opacity: i < hearts ? 1 : 0.3
-                    }}
-                    className="text-xl"
-                >
-                    {i < hearts ? '❤️' : '🖤'}
-                </motion.div>
-            ))}
-        </div>
-    );
-
-    // Game Over screen
-    if (showResult && hearts <= 0) {
-        return (
-            <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="flex flex-col h-full items-center justify-center text-center p-6"
-            >
-                <motion.div
-                    initial={{ scale: 0 }}
-                    animate={{ scale: 1 }}
-                    transition={{ type: "spring", delay: 0.2 }}
-                    className="w-32 h-32 bg-red-100 rounded-full flex items-center justify-center text-6xl mb-6"
-                >
-                    💔
-                </motion.div>
-                <h2 className="text-2xl font-bold text-[#363853] mb-2">Hết tim rồi!</h2>
-                <p className="text-gray-500 mb-6">
-                    Bạn đã trả lời đúng {score}/{questions.length} câu
-                </p>
-                <div className="flex gap-3 w-full max-w-xs">
-                    <button
-                        onClick={() => {
-                            setCurrentQuestion(0);
-                            setSelectedOption(null);
-                            setIsChecked(false);
-                            setHearts(5);
-                            setScore(0);
-                            setStreak(0);
-                            setXpEarned(0);
-                            setShowResult(false);
-                        }}
-                        className="flex-1 py-4 bg-[#58CC02] text-white rounded-2xl font-bold shadow-[0_4px_0_#46a302] active:shadow-none active:translate-y-1 transition-all"
-                    >
-                        Thử lại
-                    </button>
-                    <button
-                        onClick={onExit}
-                        className="flex-1 py-4 bg-gray-100 text-gray-600 rounded-2xl font-bold"
-                    >
-                        Thoát
-                    </button>
-                </div>
-            </motion.div>
-        );
-    }
-
-    // Success result screen
-    if (showResult) {
-        return (
-            <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                className="flex flex-col h-full items-center justify-center text-center p-6"
-            >
-                {showConfetti && <Confetti />}
-
-                <motion.div
-                    initial={{ scale: 0, rotate: -180 }}
-                    animate={{ scale: 1, rotate: 0 }}
-                    transition={{ type: "spring", delay: 0.2 }}
-                    className="w-32 h-32 bg-gradient-to-br from-yellow-300 to-yellow-500 rounded-full flex items-center justify-center text-6xl mb-6 shadow-lg"
-                >
-                    🏆
-                </motion.div>
-
-                <motion.h2
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.4 }}
-                    className="text-3xl font-bold text-[#363853] mb-2"
-                >
-                    Tuyệt vời!
-                </motion.h2>
-
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.5 }}
-                    className="flex gap-6 my-6"
-                >
-                    <div className="text-center">
-                        <div className="text-3xl font-bold text-[#58CC02]">{score}</div>
-                        <div className="text-xs text-gray-500">Câu đúng</div>
-                    </div>
-                    <div className="text-center">
-                        <div className="text-3xl font-bold text-[#FF9600]">+{xpEarned}</div>
-                        <div className="text-xs text-gray-500">XP</div>
-                    </div>
-                    <div className="text-center">
-                        <div className="text-3xl font-bold text-red-500">{hearts}</div>
-                        <div className="text-xs text-gray-500">Tim còn</div>
-                    </div>
-                </motion.div>
-
-                <motion.div
-                    initial={{ opacity: 0, y: 20 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ delay: 0.6 }}
-                    className="w-full max-w-xs space-y-3"
-                >
-                    <button
-                        onClick={() => onComplete?.({ score, xpEarned, hearts })}
-                        className="w-full py-4 bg-[#58CC02] text-white rounded-2xl font-bold text-lg shadow-[0_4px_0_#46a302] active:shadow-none active:translate-y-1 transition-all"
-                    >
-                        Tiếp tục
-                    </button>
-                </motion.div>
-            </motion.div>
-        );
-    }
-
+    const last = index === questions.length - 1;
     return (
-        <div className="flex flex-col h-full bg-white">
-            {/* Header */}
-            <div className="px-4 py-3 flex items-center gap-4">
-                <button
-                    onClick={onExit}
-                    className="w-8 h-8 flex items-center justify-center text-gray-400 hover:text-gray-600"
-                >
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M18 6L6 18M6 6l12 12" />
-                    </svg>
-                </button>
-
-                {/* Progress bar */}
-                <div className="flex-1 h-4 bg-gray-200 rounded-full overflow-hidden">
-                    <motion.div
-                        initial={{ width: 0 }}
-                        animate={{ width: `${progress}%` }}
-                        transition={{ duration: 0.3 }}
-                        className="h-full bg-[#58CC02] rounded-full"
-                    />
+        <div className="flex flex-col h-full bg-white text-[#363853]">
+            <div className="px-4 py-3 flex items-center gap-3">
+                <button onClick={onExit} aria-label="Thoát bài kiểm tra" className="w-11 h-11 text-gray-500">✕</button>
+                <div className="flex-1 h-3 bg-gray-200 rounded-full overflow-hidden" role="progressbar" aria-valuenow={index + 1} aria-valuemin={1} aria-valuemax={questions.length}>
+                    <div className="h-full bg-[#58CC02] rounded-full transition-all" style={{ width: `${((index + (mark ? 1 : 0)) / questions.length) * 100}%` }} />
                 </div>
-
-                <Hearts />
+                <span className="font-bold text-sm" aria-label={`Còn ${hearts} tim`}>❤️ {hearts}</span>
             </div>
-
-            {/* Question area */}
             <div className="flex-1 px-6 py-4 overflow-y-auto">
-                <AnimatePresence mode="wait">
-                    <motion.div
-                        key={currentQuestion}
-                        initial={{ opacity: 0, x: 50 }}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -50 }}
-                        transition={{ duration: 0.3 }}
-                    >
-                        {/* Question header */}
-                        <div className="mb-6">
-                            <h2 className="text-2xl font-bold text-[#363853] leading-relaxed">
-                                {currentQ.q}
-                            </h2>
-                        </div>
-
-                        {/* Options */}
-                        <div className="space-y-3">
-                            {currentQ.a.map((answer, index) => {
-                                let buttonStyle = "border-2 border-gray-200 bg-white text-[#363853]";
-                                let shadowStyle = "shadow-[0_2px_0_#e5e5e5]";
-
-                                if (isChecked) {
-                                    if (index === currentQ.correct) {
-                                        buttonStyle = "border-2 border-[#58CC02] bg-[#d7ffb8] text-[#58CC02]";
-                                        shadowStyle = "shadow-[0_2px_0_#46a302]";
-                                    } else if (index === selectedOption && !isCorrect) {
-                                        buttonStyle = "border-2 border-[#FF4B4B] bg-[#ffdfe0] text-[#FF4B4B]";
-                                        shadowStyle = "shadow-[0_2px_0_#ea2b2b]";
-                                    } else {
-                                        buttonStyle = "border-2 border-gray-100 bg-gray-50 text-gray-400";
-                                        shadowStyle = "";
-                                    }
-                                } else if (selectedOption === index) {
-                                    buttonStyle = "border-2 border-[#84D8FF] bg-[#DDF4FF] text-[#1CB0F6]";
-                                    shadowStyle = "shadow-[0_2px_0_#1cb0f6]";
-                                }
-
-                                return (
-                                    <motion.button
-                                        key={index}
-                                        onClick={() => handleOptionSelect(index)}
-                                        disabled={isChecked}
-                                        whileTap={!isChecked ? { scale: 0.98 } : {}}
-                                        className={`w-full p-4 rounded-xl font-bold text-left transition-all ${buttonStyle} ${shadowStyle} active:shadow-none active:translate-y-[2px] flex items-center gap-3`}
-                                    >
-                                        <span className={`w-8 h-8 rounded-lg flex items-center justify-center text-sm font-bold ${
-                                            selectedOption === index && !isChecked
-                                                ? 'bg-[#1CB0F6] text-white'
-                                                : isChecked && index === currentQ.correct
-                                                    ? 'bg-[#58CC02] text-white'
-                                                    : isChecked && index === selectedOption
-                                                        ? 'bg-[#FF4B4B] text-white'
-                                                        : 'bg-gray-100 text-gray-500'
-                                        }`}>
-                                            {index + 1}
-                                        </span>
-                                        <span className="flex-1">{answer}</span>
-
-                                        {isChecked && index === currentQ.correct && (
-                                            <motion.span
-                                                initial={{ scale: 0 }}
-                                                animate={{ scale: 1 }}
-                                                className="text-[#58CC02] text-xl"
-                                            >
-                                                ✓
-                                            </motion.span>
-                                        )}
-                                        {isChecked && index === selectedOption && !isCorrect && (
-                                            <motion.span
-                                                initial={{ scale: 0 }}
-                                                animate={{ scale: 1 }}
-                                                className="text-[#FF4B4B] text-xl"
-                                            >
-                                                ✗
-                                            </motion.span>
-                                        )}
-                                    </motion.button>
-                                );
-                            })}
-                        </div>
-                    </motion.div>
-                </AnimatePresence>
+                <p className="text-sm text-gray-500 mb-1">Câu {index + 1}/{questions.length}</p>
+                <h2 className="text-xl font-bold mb-5">{question.text}</h2>
+                <div className="space-y-3">
+                    {question.options.map((option, i) => {
+                        let style = 'border-gray-200 bg-white';
+                        if (mark) {
+                            if (option === mark.correct_answer) style = 'border-[#58CC02] bg-[#E9FBD9]';
+                            else if (i === selected) style = 'border-[#FF4B4B] bg-[#FFE9EA]';
+                            else style = 'border-gray-100 bg-gray-50 text-gray-500';
+                        } else if (i === selected) style = 'border-[#1CB0F6] bg-[#DDF4FF]';
+                        return (
+                            <button key={i} onClick={() => setSelected(i)} disabled={!!mark || busy} aria-pressed={i === selected} className={`w-full p-4 rounded-xl border-2 font-bold text-left flex gap-3 ${style}`}>
+                                <span className="text-gray-500">{i + 1}</span><span className="flex-1">{option}</span>
+                                {mark && option === mark.correct_answer && <span className="text-[#3F8F00]">✓</span>}
+                                {mark && !mark.correct && i === selected && <span className="text-red-600">✗</span>}
+                            </button>
+                        );
+                    })}
+                </div>
             </div>
-
-            {/* Bottom action area */}
             <AnimatePresence>
-                {isChecked && (
-                    <motion.div
-                        initial={{ y: 100 }}
-                        animate={{ y: 0 }}
-                        exit={{ y: 100 }}
-                        className={`p-4 ${isCorrect ? 'bg-[#d7ffb8]' : 'bg-[#ffdfe0]'}`}
-                    >
-                        <div className="flex items-start gap-3 mb-4">
-                            <div className={`w-10 h-10 rounded-full flex items-center justify-center text-xl ${
-                                isCorrect ? 'bg-[#58CC02]' : 'bg-[#FF4B4B]'
-                            }`}>
-                                {isCorrect ? '✓' : '✗'}
-                            </div>
-                            <div className="flex-1">
-                                <h3 className={`font-bold text-lg ${isCorrect ? 'text-[#58CC02]' : 'text-[#FF4B4B]'}`}>
-                                    {isCorrect ? 'Chính xác!' : 'Chưa đúng rồi!'}
-                                </h3>
-                                <p className={`text-sm mt-1 ${isCorrect ? 'text-[#58CC02]/80' : 'text-[#FF4B4B]/80'}`}>
-                                    {currentQ.explain}
-                                </p>
-                            </div>
-                        </div>
-                        <button
-                            onClick={handleContinue}
-                            className={`w-full py-4 rounded-2xl font-bold text-white text-lg transition-all ${
-                                isCorrect
-                                    ? 'bg-[#58CC02] shadow-[0_4px_0_#46a302]'
-                                    : 'bg-[#FF4B4B] shadow-[0_4px_0_#ea2b2b]'
-                            } active:shadow-none active:translate-y-1`}
-                        >
-                            Tiếp tục
-                        </button>
+                {mark && (
+                    <motion.div initial={{ y: 60, opacity: 0 }} animate={{ y: 0, opacity: 1 }} className={`px-5 pt-4 ${mark.correct ? 'bg-[#E9FBD9]' : 'bg-[#FFE9EA]'}`} role="status">
+                        <h3 className={`font-bold ${mark.correct ? 'text-[#2F6B00]' : 'text-red-700'}`}>{mark.correct ? 'Chính xác!' : 'Chưa đúng rồi'}</h3>
+                        <p className="text-sm mt-1">{mark.explanation || `Đáp án đúng: ${mark.correct_answer}`}</p>
                     </motion.div>
                 )}
             </AnimatePresence>
-
-            {/* Check button (when not checked) */}
-            {!isChecked && (
-                <div className="p-4 bg-white border-t border-gray-100">
-                    <button
-                        onClick={handleCheck}
-                        disabled={selectedOption === null}
-                        className={`w-full py-4 rounded-2xl font-bold text-lg transition-all ${
-                            selectedOption !== null
-                                ? 'bg-[#58CC02] text-white shadow-[0_4px_0_#46a302] active:shadow-none active:translate-y-1'
-                                : 'bg-gray-200 text-gray-400 cursor-not-allowed'
-                        }`}
-                    >
-                        Kiểm tra
-                    </button>
-                </div>
-            )}
+            <div className={`p-4 ${mark ? (mark.correct ? 'bg-[#E9FBD9]' : 'bg-[#FFE9EA]') : ''}`}>
+                {error && <p role="alert" className="text-sm text-red-700 mb-2">{error}</p>}
+                <button onClick={mark ? next : check} disabled={busy || selected === null} className={`${big} text-white ${busy || selected === null ? 'bg-gray-400' : 'bg-[#3F8F00]'}`}>
+                    {busy ? 'Đang xử lý…' : !mark ? 'Kiểm tra' : last && hearts > 0 ? 'Xem kết quả' : 'Tiếp tục'}
+                </button>
+            </div>
         </div>
     );
 };

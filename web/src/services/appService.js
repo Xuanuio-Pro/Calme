@@ -31,7 +31,7 @@ export const appData = {
         {
             id: 'profile',
             title: "Cảm xúc",
-            subtitle: "Nhật ký cảm xúc",
+            subtitle: "Nhật ký",
             icon: "/assets/heart.svg",
             bgIcon: "/assets/fi-sr-smile.svg",
             bgColor: "bg-[#FFECC8]",
@@ -40,7 +40,7 @@ export const appData = {
         {
             id: 'quiz-map',
             title: "Bài tập",
-            subtitle: "Quiz Candy Crush",
+            subtitle: "Vượt cấp độ",
             icon: "/assets/trophy.svg",
             bgIcon: "/assets/fi-sr-book.svg",
             bgColor: "bg-[#E8F5E9]",
@@ -55,15 +55,7 @@ export const appData = {
             bgColor: "bg-[#F5E8F3]",
             path: 'news'
         },
-    ],
-    emergencyContacts: [
-        { id: 1, name: "Tổng đài Quốc gia", number: "111", desc: "Bảo vệ trẻ em (24/7)", icon: "🛡️" },
-        { id: 2, name: "Cảnh sát (Công an)", number: "113", desc: "Khẩn cấp, nguy hiểm", icon: "👮" },
-        { id: 3, name: "Cứu thương", number: "115", desc: "Vấn đề sức khỏe gấp", icon: "🚑" },
-        { id: 4, name: "Cô Lan (Tâm lý)", number: "0905 123 456", desc: "Tư vấn trường học", icon: "👩‍🏫" },
-        { id: 5, name: "Bố (Mẹ)", number: "0987 654 321", desc: "Gia đình", icon: "🏠" }
     ]
 };
 
 export const getFeatures = () => Promise.resolve(appData.features);
-export const getEmergencyContacts = () => Promise.resolve(appData.emergencyContacts);

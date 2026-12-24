@@ -1,17 +1,26 @@
-import React, { useState, useRef } from 'react';
-import { motion, AnimatePresence, useMotionValue, useTransform } from 'framer-motion';
+import React, { useEffect, useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
 
 /**
  * Book Reader Component with Page Flip Animation
  * Features: Swipe to flip, Page curl effect, Progress tracking
  */
 const BookReader = ({ book, onClose, onProgressUpdate }) => {
-    const [currentPage, setCurrentPage] = useState(0);
+    // Continue where the student stopped; a finished book starts again.
+    const [currentPage, setCurrentPage] = useState(() => {
+        const pages = book?.chapters?.length || 1;
+        const read = Math.round(((book?.progress || 0) / 100) * pages);
+        return read >= pages ? 0 : Math.max(0, read - 1);
+    });
     const [isFlipping, setIsFlipping] = useState(false);
     const [flipDirection, setFlipDirection] = useState(null);
 
     const chapters = book?.chapters || [];
     const totalPages = chapters.length;
+
+    useEffect(() => {
+        if (totalPages) onProgressUpdate?.(book.id, Math.round(((currentPage + 1) / totalPages) * 100));
+    }, [currentPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // Convert markdown-like content to JSX
     const renderContent = (content) => {
@@ -28,16 +37,16 @@ const BookReader = ({ book, onClose, onProgressUpdate }) => {
             }
 
             // Emoji headers
-            if (line.match(/^[🔐👤💔🖐️👥🩱🎭🌊💬🌟👋🐢🎨⚠️❤️📱💡⭐🚨🔔📝🤝]/)) {
+            if (line.match(/^(?:🔐|👤|💔|🖐|👥|🩱|🎭|🌊|💬|🌟|👋|🐢|🎨|⚠|❤|📱|💡|⭐|🚨|🔔|📝|🤝)/u)) {
                 return (
                     <h3 key={index} className="text-xl font-bold text-[#363853] mt-4 mb-3 flex items-center gap-2">
-                        {line}
+                        {line.replace(/\*\*/g, '')}
                     </h3>
                 );
             }
 
             // Bullet points with emoji
-            if (line.match(/^[✅❌🚫➡️]/)) {
+            if (line.match(/^(?:✅|❌|🚫|➡)/u)) {
                 return (
                     <p key={index} className="text-[#363853]/90 leading-relaxed pl-2 py-1">
                         {line}
@@ -58,7 +67,7 @@ const BookReader = ({ book, onClose, onProgressUpdate }) => {
             // Regular text
             return (
                 <p key={index} className="text-[#363853]/80 leading-relaxed text-[15px]">
-                    {line}
+                    {line.replace(/\*\*/g, '')}
                 </p>
             );
         });
@@ -71,7 +80,6 @@ const BookReader = ({ book, onClose, onProgressUpdate }) => {
             setTimeout(() => {
                 setCurrentPage(prev => prev + 1);
                 setIsFlipping(false);
-                updateProgress(currentPage + 1);
             }, 300);
         }
     };
@@ -85,11 +93,6 @@ const BookReader = ({ book, onClose, onProgressUpdate }) => {
                 setIsFlipping(false);
             }, 300);
         }
-    };
-
-    const updateProgress = (page) => {
-        const progressPercent = Math.round(((page + 1) / totalPages) * 100);
-        onProgressUpdate?.(book.id, progressPercent);
     };
 
     // Swipe handling
@@ -122,6 +125,7 @@ const BookReader = ({ book, onClose, onProgressUpdate }) => {
             <div className="bg-white/80 backdrop-blur-sm px-4 py-3 flex items-center gap-4 border-b border-gray-200">
                 <button
                     onClick={onClose}
+                    aria-label="Đóng sách"
                     className="w-10 h-10 rounded-full bg-gray-100 flex items-center justify-center hover:bg-gray-200 transition-colors"
                 >
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#363853" strokeWidth="2">

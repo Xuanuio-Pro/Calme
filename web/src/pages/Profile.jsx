@@ -1,10 +1,12 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
+import { accountAPI } from '../api/manage';
 import { saveMood } from '../services/moodService';
 import { NavigationContext } from '../contexts/NavigationContext';
 import { useMood } from '../contexts/MoodContext.jsx';
 import MoodChart from '../components/MoodChart';
 import MoodPicker from '../components/MoodPicker';
 import LearningHistory from '../components/LearningHistory';
+import { useBackHandler } from '../hooks/useBackHandler';
 import AIMoodSummary from '../components/AIMoodSummary';
 
 import ConfirmModal from '../components/ConfirmModal';
@@ -18,8 +20,16 @@ const Profile = ({ onBack }) => {
     const [showMoodPicker, setShowMoodPicker] = useState(false);
     const [showConfirmModal, setShowConfirmModal] = useState(false);
     const [showLearningHistory, setShowLearningHistory] = useState(false);
+    useBackHandler(showLearningHistory, () => setShowLearningHistory(false));
 
     const setView = useContext(NavigationContext);
+    const [place, setPlace] = useState('Học sinh');
+    useEffect(() => {
+        accountAPI.profile().then(({ data }) => {
+            const parts = [data.class && `Lớp ${data.class.name}`, data.school?.name].filter(Boolean);
+            setPlace(parts.join(' · ') || 'Chưa vào trường');
+        }).catch(() => {});
+    }, []);
 
     const handleSaveMood = async (moodData) => {
         await saveMood(moodData);
@@ -70,8 +80,7 @@ const Profile = ({ onBack }) => {
                     </div>
                     <h2 className="text-2xl font-bold text-[#363853]">{user?.full_name}</h2>
                     <div className="flex items-center gap-2 mt-1">
-                        <span className="text-sm bg-white/50 px-3 py-1 rounded-full text-[#363853]/70 font-bold border border-[#363853]/10">Lớp 5A2</span>
-                        <span className="text-sm bg-[#FF7D99]/20 px-3 py-1 rounded-full text-[#FF7D99] font-bold border border-[#FF7D99]/20">Dũng cảm</span>
+                        <span className="text-sm bg-white/50 px-3 py-1 rounded-full text-[#363853]/70 font-bold border border-[#363853]/10">{place}</span>
                     </div>
                 </div>
 
@@ -84,7 +93,7 @@ const Profile = ({ onBack }) => {
                         <h3 className="text-[#363853] font-bold">Chuỗi cảm xúc</h3>
                         <p className="text-xs text-[#363853]/60">
                             {streak.count > 0
-                                ? `Con đã ghi nhật ký ${streak.count} ngày liên tiếp!`
+                                ? `Bạn đã ghi nhật ký ${streak.count} ngày liên tiếp!`
                                 : 'Hãy bắt đầu ghi nhật ký ngay hôm nay nhé!'}
                         </p>
                     </div>
@@ -121,8 +130,8 @@ const Profile = ({ onBack }) => {
                     >
                         <div className="flex items-center gap-4">
                             <div className="w-10 h-10 bg-[#EBE9FF] rounded-full flex items-center justify-center text-xl">
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6">
-                                    <path fill-rule="evenodd" d="M1.5 4.5a3 3 0 0 1 3-3h1.372c.86 0 1.61.586 1.819 1.42l1.105 4.423a1.875 1.875 0 0 1-.694 1.955l-1.293.97c-.135.101-.164.249-.126.352a11.285 11.285 0 0 0 6.697 6.697c.103.038.25.009.352-.126l.97-1.293a1.875 1.875 0 0 1 1.955-.694l4.423 1.105c.834.209 1.42.959 1.42 1.82V19.5a3 3 0 0 1-3 3h-2.25C8.552 22.5 1.5 15.448 1.5 6.75V4.5Z" clip-rule="evenodd" />
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
+                                    <path fillRule="evenodd" d="M1.5 4.5a3 3 0 0 1 3-3h1.372c.86 0 1.61.586 1.819 1.42l1.105 4.423a1.875 1.875 0 0 1-.694 1.955l-1.293.97c-.135.101-.164.249-.126.352a11.285 11.285 0 0 0 6.697 6.697c.103.038.25.009.352-.126l.97-1.293a1.875 1.875 0 0 1 1.955-.694l4.423 1.105c.834.209 1.42.959 1.42 1.82V19.5a3 3 0 0 1-3 3h-2.25C8.552 22.5 1.5 15.448 1.5 6.75V4.5Z" clipRule="evenodd" />
                                 </svg>
 
                             </div>
@@ -130,11 +139,14 @@ const Profile = ({ onBack }) => {
                         </div>
                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#CBD5E1" strokeWidth="2"><path d="M9 18l6-6-6-6" /></svg>
                     </button>
-                    <button className="w-full p-4 bg-white rounded-2xl flex items-center justify-between shadow-sm border border-gray-100 active:scale-[0.98] transition-transform">
+                    <button
+                        onClick={() => setView('privacy')}
+                        className="w-full p-4 bg-white rounded-2xl flex items-center justify-between shadow-sm border border-gray-100 active:scale-[0.98] transition-transform"
+                    >
                         <div className="flex items-center gap-4">
                             <div className="w-10 h-10 bg-[#D6F1FF] rounded-full flex items-center justify-center text-xl">
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6">
-                                    <path fill-rule="evenodd" d="M12 1.5a5.25 5.25 0 0 0-5.25 5.25v3a3 3 0 0 0-3 3v6.75a3 3 0 0 0 3 3h10.5a3 3 0 0 0 3-3v-6.75a3 3 0 0 0-3-3v-3c0-2.9-2.35-5.25-5.25-5.25Zm3.75 8.25v-3a3.75 3.75 0 1 0-7.5 0v3h7.5Z" clip-rule="evenodd" />
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
+                                    <path fillRule="evenodd" d="M12 1.5a5.25 5.25 0 0 0-5.25 5.25v3a3 3 0 0 0-3 3v6.75a3 3 0 0 0 3 3h10.5a3 3 0 0 0 3-3v-6.75a3 3 0 0 0-3-3v-3c0-2.9-2.35-5.25-5.25-5.25Zm3.75 8.25v-3a3.75 3.75 0 1 0-7.5 0v3h7.5Z" clipRule="evenodd" />
                                 </svg>
 
                             </div>
@@ -148,8 +160,8 @@ const Profile = ({ onBack }) => {
                     >
                         <div className="flex items-center gap-4">
                             <div className="w-10 h-10 bg-[#E0E7FF] rounded-full flex items-center justify-center text-xl">
-                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-6">
-                                    <path fill-rule="evenodd" d="M7.5 6a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0ZM3.751 20.105a8.25 8.25 0 0 1 16.498 0 .75.75 0 0 1-.437.695A18.683 18.683 0 0 1 12 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 0 1-.437-.695Z" clip-rule="evenodd" />
+                                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" className="w-5 h-5">
+                                    <path fillRule="evenodd" d="M7.5 6a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0ZM3.751 20.105a8.25 8.25 0 0 1 16.498 0 .75.75 0 0 1-.437.695A18.683 18.683 0 0 1 12 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 0 1-.437-.695Z" clipRule="evenodd" />
                                 </svg>
 
                             </div>

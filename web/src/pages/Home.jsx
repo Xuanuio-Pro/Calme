@@ -7,7 +7,8 @@ import AIMoodSummary from '../components/AIMoodSummary';
 import { saveMood } from '../services/moodService';
 import { useMood } from '../contexts/MoodContext.jsx';
 import { NavigationContext } from '../contexts/NavigationContext';
-import { MoodThinking } from '../components/MoodIcons';
+import DailyKindMessage from '../components/DailyKindMessage';
+import SmartRecommendation from '../components/SmartRecommendation';
 
 const Home = () => {
     const { streak, loading, refreshMoods } = useMood();
@@ -37,6 +38,7 @@ const Home = () => {
 
                         {/* AI Weekly Summary */}
                         <AIMoodSummary variant="compact" />
+                        <SmartRecommendation />
                     </div>
                 ) : (
                     <div className="mt-6 bg-[#EBE9FF] rounded-[32px] p-6 border-[2px] border-[#363853] flex items-center justify-between relative overflow-hidden animate-slide-up">
@@ -60,6 +62,8 @@ const Home = () => {
                         <div className="absolute left-[-10px] bottom-[-10px] w-20 h-20 bg-[#9BA0E8]/20 rounded-full blur-xl pointer-events-none"></div>
                     </div>
                 )}
+
+                <div className="mt-4"><DailyKindMessage /></div>
 
                 <div className="-mx-6">
                     <Features />

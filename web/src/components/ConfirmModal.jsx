@@ -1,11 +1,15 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useBackHandler } from '../hooks/useBackHandler';
 
 const ConfirmModal = ({ isOpen, onClose, onConfirm, title, message, type = 'danger', confirmText = 'Xác nhận', cancelText = 'Hủy' }) => {
-    return (
+    useBackHandler(!!isOpen, onClose);
+    // A portal, because animated pages would trap a fixed element inside them.
+    return createPortal(
         <AnimatePresence>
             {isOpen && (
-                <div className="fixed inset-0 z-[100] flex items-center justify-center px-4">
+                <div role="alertdialog" aria-modal="true" aria-label={title} className="fixed inset-0 z-[100] flex items-center justify-center px-4">
                     {/* Backdrop */}
                     <motion.div
                         initial={{ opacity: 0 }}
@@ -53,7 +57,8 @@ const ConfirmModal = ({ isOpen, onClose, onConfirm, title, message, type = 'dang
                     </motion.div>
                 </div>
             )}
-        </AnimatePresence>
+        </AnimatePresence>,
+        document.body
     );
 };
 

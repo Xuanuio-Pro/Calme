@@ -1,7 +1,7 @@
 /**
  * Education API - Module 4: Preventive Education.
  */
-import apiClient from './client';
+import apiClient from './client.js';
 
 export const educationAPI = {
     /**
@@ -18,6 +18,11 @@ export const educationAPI = {
      */
     getContentDetail: async (contentId) => {
         return apiClient.get(`/api/v1/education/contents/${contentId}`);
+    },
+
+    /** Mark one answer without storing a score */
+    checkAnswer: async (contentId, questionId, answer) => {
+        return apiClient.post(`/api/v1/education/exercises/${contentId}/check`, { question_id: questionId, answer });
     },
 
     /**
