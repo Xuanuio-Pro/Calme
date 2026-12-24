@@ -1,0 +1,185 @@
+.calmi-portal {
+    display: flex;
+    height: 100vh;
+    height: calc(100dvh - env(safe-area-inset-top, 0px));
+    background: #f3f6fb;
+    color: #273154;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+.calmi-portal aside {
+    width: min(284px, 88vw);
+    padding: 12px;
+    background: white;
+    border-right: 1px solid #e4e9f3;
+    overflow-y: auto;
+}
+.calmi-portal nav button {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    width: 100%;
+    padding: 14px;
+    margin-bottom: 4px;
+    border-radius: 12px;
+    text-align: left;
+    font-weight: 600;
+}
+.calmi-portal nav button:hover {
+    background: #f1f4ff;
+}
+.calmi-portal nav button[aria-current] {
+    background: #474e9a;
+    color: white;
+}
+.calmi-portal > div > header {
+    background: white;
+    display: flex;
+    gap: clamp(6px, 2vw, 24px);
+    align-items: center;
+    padding: 12px clamp(10px, 2vw, 32px);
+    border-bottom: 1px solid #e4e9f3;
+}
+.calmi-portal main {
+    flex: 1;
+    overflow: auto;
+}
+.calmi-portal .panel {
+    min-width: 0;
+    background: white;
+    border: 1px solid #e4e9f3;
+    border-radius: 18px;
+    padding: clamp(14px, 1.4vw, 24px);
+    box-shadow: 0 4px 10px #28376905;
+}
+.calmi-portal .panel p {
+    margin: 6px 0;
+    line-height: 1.6;
+}
+.calmi-portal h2 {
+    font-size: 17px;
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+.calmi-portal .metrics,
+.calmi-portal .controls,
+.calmi-portal .chart-grid {
+    display: grid;
+    gap: 14px;
+}
+.calmi-portal .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.calmi-portal .metrics dt {
+    color: #566380;
+}
+.calmi-portal .metrics dd {
+    color: #474e9a;
+    font-size: clamp(20px, 2vw, 30px);
+    font-weight: bold;
+}
+.calmi-portal .controls {
+    grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+}
+.calmi-portal .controls label {
+    min-width: 0;
+}
+.calmi-portal table {
+    width: 100%;
+    text-align: left;
+    overflow-wrap: anywhere;
+}
+.calmi-portal th,
+.calmi-portal td {
+    padding: 12px 6px;
+    border-bottom: 1px solid #edf0f5;
+}
+.calmi-portal th {
+    font-size: 13px;
+    color: #526080;
+    background: #f6f8fc;
+}
+.calmi-portal tr:hover {
+    background: #f8faff;
+}
+.calmi-portal summary {
+    cursor: pointer;
+    color: #464d99;
+    font-weight: bold;
+}
+.calmi-portal .tip {
+    color: #526080;
+    font-size: 13px;
+}
+.calmi-portal svg text {
+    font-size: 11px;
+}
+.calmi-portal [tabindex]:focus-visible {
+    outline: 2px solid #343979;
+    outline-offset: -2px;
+}
+@media (max-width: 1023px) {
+    .calmi-portal aside {
+        position: fixed;
+        inset: 0 auto 0 0;
+        z-index: 40;
+        padding-top: env(safe-area-inset-top, 12px);
+    }
+}
+@media (min-width: 768px) {
+    .calmi-portal .metrics {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    .calmi-portal .metrics-three {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+@media (min-width: 1220px) {
+    .calmi-portal .chart-grid {
+        grid-template-columns: minmax(0, 1.35fr) minmax(380px, 1fr);
+    }
+}
+@media print {
+    body:has(.calmi-portal),
+    .calmi-portal,
+    .calmi-portal main,
+    .calmi-portal > div {
+        display: block !important;
+        height: auto !important;
+        overflow: visible !important;
+        background: white;
+    }
+    .calmi-portal aside,
+    .calmi-portal header,
+    .calmi-portal .no-print,
+    .calmi-portal .tip,
+    .calmi-portal summary {
+        display: none !important;
+    }
+    .calmi-portal .chart-grid {
+        display: block;
+    }
+    .calmi-portal .panel {
+        box-shadow: none;
+        border: none;
+        padding: 6px;
+    }
+    .calmi-portal .plot {
+        overflow: visible;
+    }
+    .calmi-portal .plot svg {
+        min-width: 0 !important;
+        break-inside: avoid;
+    }
+    .calmi-portal details > table {
+        display: table !important;
+    }
+    .calmi-portal tr,
+    .calmi-portal h2 {
+        break-inside: avoid;
+    }
+    .calmi-portal {
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+}

@@ -6,18 +6,11 @@ import { accountAPI } from '../../api/manage';
 import AccountSettings from '../AccountSettings';
 import Notifications from '../Notifications';
 import ReportsTab from './ReportsTab';
-import MembersTab from './MembersTab';
-import SchoolTab from './SchoolTab';
-import SchoolsTab from './SchoolsTab';
-import OrganizationsTab from './OrganizationsTab';
+import Portal from './Portal';
 import NewsTab from './NewsTab';
 
 const TABS = {
     reports: { label: 'Báo cáo', icon: '📨' },
-    members: { label: 'Tài khoản', icon: '👥' },
-    school: { label: 'Trường', icon: '🏫' },
-    schools: { label: 'Trường', icon: '🏫' },
-    organizations: { label: 'Tổ chức', icon: '🤝' },
     news: { label: 'Tin tức', icon: '📰' },
 };
 
@@ -25,14 +18,15 @@ const TABS_BY_ROLE = {
     TEACHER: ['reports', 'news'],
     COUNSELOR: ['reports', 'news'],
     ORGANIZATION: ['reports', 'news'],
-    SCHOOL_ADMIN: ['reports', 'members', 'school', 'news'],
-    SYSTEM_ADMIN: ['reports', 'schools', 'organizations', 'members', 'news'],
 };
 
-export const isStaff = role => role in TABS_BY_ROLE;
+export const isStaff = role => ['SCHOOL_ADMIN','SYSTEM_ADMIN'].includes(role) || role in TABS_BY_ROLE;
 
 /** Everything except the student app: report handling, administration and news. */
-const StaffApp = ({ user, onLogout }) => {
+const StaffApp = props => ['SCHOOL_ADMIN','SYSTEM_ADMIN'].includes(props.user.role)
+    ? <Portal key={props.user.id} {...props}/> : <StaffDesk {...props}/>;
+
+const StaffDesk = ({ user, onLogout }) => {
     const tabs = TABS_BY_ROLE[user.role];
     const [tab, setTab] = useState(tabs[0]);
     const [page, setPage] = useState(null); // null | 'account' | 'notifications'
@@ -93,10 +87,7 @@ const StaffApp = ({ user, onLogout }) => {
 
                 <main className="flex-1 overflow-y-auto p-4 sm:p-5">
                     {tab === 'reports' && <ReportsTab user={user} openReport={openReport} onReportOpened={() => setOpenReport(null)} />}
-                    {tab === 'members' && <MembersTab user={user} />}
-                    {tab === 'school' && <SchoolTab schoolId={user.school_id} />}
-                    {tab === 'schools' && <SchoolsTab />}
-                    {tab === 'organizations' && <OrganizationsTab />}
+
                     {tab === 'news' && <NewsTab user={user} />}
                 </main>
 
