@@ -59,7 +59,13 @@ class NotificationRepository(BaseRepository[Notification]):
             )
         )
         return result.scalar() or 0
-    
+
+    async def has_unread(self, user_id: int, notification_type: str) -> bool:
+        """Whether an unread notification of this type is waiting."""
+        return await self.session.scalar(select(Notification.id).where(
+            Notification.user_id == user_id, Notification.type == notification_type,
+            Notification.is_read.is_(False)).limit(1)) is not None
+
     async def mark_as_read(self, notification_ids: list[int], user_id: int) -> int:
         """
         Danh dau cac thong bao da doc.

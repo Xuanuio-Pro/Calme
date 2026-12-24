@@ -92,6 +92,17 @@ class EmailService:
                 <p style="font-size: 12px; color: #666;">Email này không chứa nội dung thư để bảo vệ học sinh.</p>
             </div>""")
 
+    def send_risk_notice(self, to: str) -> dict | None:
+        """Say that a student needs an adult now. Like the letter notice, it names nobody."""
+        link = escape(settings.PUBLIC_WEB_URL, quote=True)
+        return self.send(to=to, subject="[Calmi] Có học sinh cần hỗ trợ ngay", html=f"""
+            <div style="font-family: Arial, sans-serif; color: #363853; line-height: 1.6; max-width: 520px;">
+                <h2 style="color: #C41E3A;">Có học sinh cần hỗ trợ ngay</h2>
+                <p>Calmi vừa gửi cho bạn một cảnh báo an toàn. Hãy đăng nhập và mở mục Thông báo để biết đó là em nào.</p>
+                <p><a href="{link}" style="background: #C41E3A; color: #ffffff; padding: 12px 24px; border-radius: 8px; text-decoration: none;">Mở Calmi</a></p>
+                <p style="font-size: 12px; color: #666;">Email này không nêu tên để bảo vệ học sinh.</p>
+            </div>""")
+
 
 # Singleton
 _email_service: EmailService | None = None

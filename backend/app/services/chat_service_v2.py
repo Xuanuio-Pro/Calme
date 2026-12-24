@@ -29,6 +29,7 @@ from app.schemas.chat import (
 )
 
 from app.services.ai_risk_detector_service import get_ai_risk_detector
+from app.services.chat_risk_alert_service import alert_adults
 from app.services.chatbot_service_v2 import HISTORY_LIMIT, get_chatbot_service_v2
 
 logger = logging.getLogger(__name__)
@@ -125,6 +126,8 @@ class ChatServiceV2:
             last_risk_level=chat_session.last_risk_level,
             last_risk_type=chat_session.last_risk_type,
         )
+        # Before the reply: a student who closes the app halfway, or a failing model, must not stop the alert.
+        await alert_adults(user.id, user.full_name, user.school_id, risk)
         # Sequential: one AsyncSession cannot run concurrent queries.
         history = await self.message_repo.get_recent_messages(session_id, limit=HISTORY_LIMIT)
         moods = await self.mood_repo.get_last_n_days(user.id, 3)

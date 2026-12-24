@@ -7,7 +7,8 @@ import { useLoad } from '../hooks/useLoad';
 
 const FACTS = [
     ['Thư ẩn danh', 'Khi bật "Gửi ẩn danh", người nhận không thấy tên bạn. Máy chủ vẫn ghi nhận thư thuộc tài khoản nào để gửi phản hồi về cho bạn. Hãy tránh viết tên mình trong nội dung.'],
-    ['Trò chuyện với Calmi', 'Thầy cô và nhà trường không đọc được. Nội dung được gửi đến dịch vụ AI để tạo câu trả lời.'],
+    ['Trò chuyện với Calmi', 'Thầy cô và nhà trường không đọc được nội dung. Nội dung được gửi đến dịch vụ AI để tạo câu trả lời.'],
+    ['Khi bạn có thể gặp nguy hiểm', 'Nếu tin nhắn cho thấy bạn muốn tự làm đau mình, Calmi báo tên và lớp của bạn cho giáo viên quản lý để có người giúp bạn ngay. Những gì bạn đã viết không được gửi kèm.'],
     ['Đánh giá mức độ của thư', 'Nội dung và ảnh trong thư có thể được AI đọc để giúp người tiếp nhận biết thư nào cần xử lý trước.'],
     ['Nhật ký cảm xúc', 'Chỉ bạn xem được. Ghi chú có thể được gửi đến dịch vụ AI để viết nhận xét tuần cho bạn.'],
     ['Ảnh bạn gửi', 'Vị trí và thông tin máy ảnh ẩn trong ảnh được xóa trước khi lưu. Khuôn mặt và chữ trong ảnh vẫn còn.'],

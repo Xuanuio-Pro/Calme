@@ -19,6 +19,16 @@ Lỗi: `detail` là chuỗi hoặc `{message}`; `web/src/api/client.js` đã x�
 - Thư chỉ thống kê ở mức toàn trường. Không có thống kê thư theo khối hay lớp.
 - Không màn hình nào hiện ghi chú nhật ký, nội dung chat, hoặc cảm xúc của một học sinh cụ thể.
 - Danh sách học sinh chỉ có số ngày ghi nhận, không có điểm cảm xúc.
+- Ngoại lệ duy nhất: khi tin nhắn chat có dấu hiệu tự hại, giáo viên quản lý được báo **tên và lớp** của học sinh (xem "Cảnh báo tự hại"). Nội dung chat vẫn không hiện ở đâu.
+
+## Cảnh báo tự hại
+
+- Thông báo loại `CHAT_RISK`, tạo trước khi AI viết câu trả lời. Người nhận: mọi `SCHOOL_ADMIN` đang hoạt động của trường; nếu không có ai thì `SYSTEM_ADMIN`.
+- Mỗi học sinh tối đa một cảnh báo trong 6 giờ, trừ khi mức độ tăng từ cao lên khẩn cấp.
+- `GET /notifications/user/{id}/unread-count` trả thêm `student_at_risk`: `true` khi còn cảnh báo chưa đọc. Cổng quản trị hiện băng đỏ ở mọi trang.
+- Nếu email đang bật, người nhận có thêm email báo đăng nhập, không nêu tên học sinh.
+- Admin tắt được bằng cấu hình `alerts.chat_risk`. Xóa tài khoản học sinh sẽ xóa luôn cảnh báo về em đó.
+- Không áp dụng cho trò chuyện bằng giọng nói: âm thanh đi thẳng tới nhà cung cấp AI, máy chủ không đọc được.
 
 ## Bộ lọc chung
 

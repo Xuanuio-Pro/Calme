@@ -82,10 +82,14 @@ export default function Portal({ user, onLogout }) {
     const [drawer, setDrawer] = useState(false);
     const [report, setReport] = useState(null);
     const [unread, setUnread] = useState(null);
+    const [atRisk, setAtRisk] = useState(false);
     const refresh = useCallback(async () => {
         try {
-            setUnread((await notificationsAPI.unreadCount(user.id)).data.unread_count);
+            const { unread_count, student_at_risk } = (await notificationsAPI.unreadCount(user.id)).data;
+            setUnread(unread_count);
+            setAtRisk(!!student_at_risk);
         } catch {
+            // Keep the red banner: a lost connection does not mean that the student is safe.
             setUnread(null);
         }
     }, [user.id]);
@@ -171,6 +175,15 @@ export default function Portal({ user, onLogout }) {
                         </span>
                     </button>
                 </header>
+                {atRisk && page !== 'notifications' && (
+                    <button
+                        role="alert"
+                        className="bg-red-700 text-white font-bold text-left px-4 sm:px-6 py-3 print:hidden"
+                        onClick={() => navigate('notifications')}
+                    >
+                        Có học sinh cần hỗ trợ ngay. Bấm để xem là em nào.
+                    </button>
+                )}
                 <main key={page} className="safe-area-bottom">
                     <div className={profile ? 'h-full max-w-2xl mx-auto' : 'mx-auto max-w-[1480px] p-3 sm:p-6'}>
                         {['home', 'monitor', 'export'].includes(page) && <Dashboard mode={page} system={system} />}
@@ -200,6 +213,7 @@ export default function Portal({ user, onLogout }) {
                         {page === 'notifications' && (
                             <Notifications
                                 onBack={back}
+                                onRead={refresh}
                                 onOpenReport={(id) => {
                                     setReport(id);
                                     navigate('reports');

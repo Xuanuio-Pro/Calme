@@ -57,7 +57,8 @@ async def get_unread_count(
         raise HTTPException(403, "Bạn chỉ xem được thông báo của mình")
     count = await service.count_unread(user_id)
     return api_response(
-        data={"user_id": user_id, "unread_count": count},
+        data={"user_id": user_id, "unread_count": count,
+              "student_at_risk": await service.repo.has_unread(user_id, "CHAT_RISK")},
         message="Lay so thong bao chua doc thanh cong",
     )
 
