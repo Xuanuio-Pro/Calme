@@ -12,13 +12,14 @@ export function reportsDesk(role) {
         list: params => apiClient.get(org ? base : `${base}/`, {
             params: clean(org
                 ? { status: params.status, severity: params.severity, limit: params.limit, offset: params.skip }
-                : { status: params.status, severity_level: params.severity, limit: params.limit, skip: params.skip }),
+                : { status: params.status, q: params.q, severity_level: params.severity, limit: params.limit, skip: params.skip }),
         }),
         stats: () => apiClient.get(org ? `${V1}/organization/stats` : `${base}/stats`),
         detail: id => apiClient.get(`${base}/${id}`),
         updateStatus: (id, status, note, share) => (org
             ? apiClient.put(`${base}/${id}/status`, { status, note, share_note: share })
             : apiClient.patch(`${base}/${id}/status`, { to_status: status, note, share_note: share })),
+        setSeverity: (id, severity_level, note) => apiClient.patch(`${base}/${id}/severity`, { severity_level, note }),
         assignees: () => apiClient.get(`${base}/assignees`),
         assign: (id, userId) => apiClient.post(`${base}/${id}/assign`, { user_id: userId }),
     };

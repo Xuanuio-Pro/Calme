@@ -134,11 +134,30 @@ const Classes = ({ schoolId }) => {
 };
 
 /** School details, invite code and classes; used by the school's admin and by system admins. */
-const SchoolTab = ({ schoolId, onChanged }) => {
+const SchoolStatus = ({school,onChanged}) => {
+    const {busy,error,run} = useAction();
+    const [confirm,setConfirm] = useState(false);
+    const locked = school.status==='INACTIVE';
+    const title = locked?'Mở khóa trường':'Khóa trường';
+    return <section className="bg-white p-4 rounded-2xl space-y-3">
+        <Button kind={locked?'primary':'danger'} busy={!!busy} onClick={()=>setConfirm(true)}>{title}</Button>
+        <Notice kind="error">{error}</Notice>
+        <ConfirmModal isOpen={confirm} onClose={()=>setConfirm(false)} title={title+'?'} confirmText={title}
+            message={locked?'Cho phép giáo viên và học sinh đăng nhập lại.':'Giáo viên và học sinh sẽ không đăng nhập được cho tới khi mở khóa.'}
+            onConfirm={()=>run('status',async()=>{
+                const status = locked?'ACTIVE':'INACTIVE';
+                await manageAPI.updateSchool(school.id,{status});
+                onChanged(status);
+            })}/>
+    </section>;
+};
+
+const SchoolTab = ({ schoolId, onChanged, canLock }) => {
     const { data: school, error, loading, reload, setData } = useLoad(() => manageAPI.school(schoolId).then(r => r.data), [schoolId]);
     if (!school) return <ListState loading={loading} error={error} onRetry={reload} />;
     return (
         <div className="space-y-4">
+            {canLock && <SchoolStatus school={school} onChanged={status=>{setData(prev=>({...prev,status}));onChanged();}}/>}
             <InviteCode school={school} onRotated={code => { setData(prev => ({ ...prev, invite_code: code })); onChanged?.(); }} />
             <div className="grid grid-cols-4 gap-2 text-center">
                 {Object.entries(school.members).map(([role, count]) => (

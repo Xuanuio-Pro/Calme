@@ -27,9 +27,9 @@ const SchoolsTab = () => {
             <ListState loading={schools.loading && !items.length} error={schools.error} empty={!items.length} emptyText="Chưa có trường nào." onRetry={schools.reload} />
             {!schools.error && items.map(school => (
                 <button key={school.id} onClick={() => setOpen(school)} className="w-full text-left bg-white rounded-2xl p-4 shadow-sm">
-                    <span className="block font-bold">{school.name}</span>
-                    <span className="block text-xs text-gray-500 mt-1">{school.members.STUDENT} học sinh · {school.members.TEACHER + school.members.COUNSELOR} thầy cô · {school.members.SCHOOL_ADMIN} quản trị</span>
-                    {school.members.SCHOOL_ADMIN === 0 && <span className="block text-xs text-red-600 mt-1">Chưa có quản trị trường nên chưa ai nhận thư gửi nhà trường.</span>}
+                    <span className="block font-bold">{school.name}{school.status==='INACTIVE' && ' · Đã khóa'}</span>
+                    <span className="block text-xs text-gray-500 mt-1">{school.members.STUDENT} học sinh · {school.members.TEACHER==null || school.members.COUNSELOR==null ? '—' : school.members.TEACHER + school.members.COUNSELOR} thầy cô · {school.members.SCHOOL_ADMIN} giáo viên quản lý</span>
+                    {school.members.SCHOOL_ADMIN === 0 && <span className="block text-xs text-red-600 mt-1">Chưa có giáo viên quản lý nên chưa ai nhận thư gửi nhà trường.</span>}
                 </button>
             ))}
             {items.length < (schools.data?.total || 0) && <p className="text-sm text-gray-500 text-center">Còn {schools.data.total - items.length} trường nữa. Hãy tìm theo tên.</p>}
@@ -54,7 +54,7 @@ const SchoolsTab = () => {
                 )}
             </Sheet>
             <Sheet open={!!open} title={open?.name} onClose={() => setOpen(null)}>
-                {open && <div className="bg-[#eef1f6] -mx-5 -mb-5 p-4"><SchoolTab schoolId={open.id} onChanged={schools.reload} /></div>}
+                {open && <div className="bg-[#eef1f6] -mx-5 -mb-5 p-4"><SchoolTab canLock schoolId={open.id} onChanged={schools.reload} /></div>}
             </Sheet>
         </div>
     );
