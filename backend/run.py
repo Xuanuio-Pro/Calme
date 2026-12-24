@@ -15,5 +15,7 @@ if __name__ == "__main__":
         port=int(os.getenv("PORT", 8000)),
         reload=not is_production,  # Disable reload in production
         log_level="info",
-        workers=4 if is_production else 1,  # Multiple workers in production
+        # The response cache and rate limits live in process memory: more than one worker
+        # means stale lists for up to a few minutes and looser limits.
+        workers=int(os.getenv("WEB_CONCURRENCY", 1)) if is_production else 1,
     )

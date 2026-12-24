@@ -47,13 +47,13 @@ async def get_class(
     """Lay thong tin chi tiet lop."""
     target = await service.get_class(class_id)
     if not target:
-        raise HTTPException(404, "Lop khong ton tai")
+        raise HTTPException(404, "Lớp không tồn tại")
     require_school(actor, target.school_id)
     class_obj = await service.get_class(class_id)
     if not class_obj:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Lop khong ton tai", 404),
+            detail=api_error("Lớp không tồn tại", 404),
         )
     return api_response(
         data=ClassRead.model_validate(class_obj),
@@ -95,14 +95,14 @@ async def update_class(
     require_admin(actor)
     target = await service.get_class(class_id)
     if not target:
-        raise HTTPException(404, "Lop khong ton tai")
+        raise HTTPException(404, "Lớp không tồn tại")
     require_school(actor, target.school_id)
     try:
         class_obj = await service.update_class(class_id, data)
         if not class_obj:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=api_error("Lop khong ton tai", 404),
+                detail=api_error("Lớp không tồn tại", 404),
             )
         return api_response(
             data=ClassRead.model_validate(class_obj),
@@ -130,7 +130,7 @@ async def assign_homeroom_teacher(
     require_admin(actor)
     target = await service.get_class(class_id)
     if not target:
-        raise HTTPException(404, "Lop khong ton tai")
+        raise HTTPException(404, "Lớp không tồn tại")
     require_school(actor, target.school_id)
     try:
         class_obj = await service.assign_homeroom_teacher(class_id, teacher_id)
@@ -155,12 +155,12 @@ async def delete_class(
     require_admin(actor)
     target = await service.get_class(class_id)
     if not target:
-        raise HTTPException(404, "Lop khong ton tai")
+        raise HTTPException(404, "Lớp không tồn tại")
     require_school(actor, target.school_id)
     success = await service.delete_class(class_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Lop khong ton tai", 404),
+            detail=api_error("Lớp không tồn tại", 404),
         )
     return api_response(data=None, message="Xoa lop thanh cong")

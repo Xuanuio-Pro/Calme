@@ -29,7 +29,8 @@ class RegisterRequest(BaseModel):
         description="Ho va ten",
     )
     phone: str | None = Field(None, max_length=20, description="So dien thoai")
-    school_id: int | None = Field(None, description="ID truong hoc")
+    school_id: int | None = Field(None, description="Not accepted; use invite_code")
+    invite_code: str | None = Field(None, max_length=32, description="Code handed out by the school")
 
 
 # ============================================

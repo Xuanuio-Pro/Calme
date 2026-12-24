@@ -90,7 +90,7 @@ class Report(Base):
     severity_level: Mapped[str] = mapped_column(
         String(20), 
         nullable=False, 
-        default="LOW",
+        default="UNASSESSED",  # until AI (or the keyword rules) has looked at it
     )
     ai_guidance: Mapped[str | None] = mapped_column(Text, nullable=True)
     
@@ -315,6 +315,8 @@ class ReportStatusHistory(Base):
         nullable=True,
     )
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Notes are internal unless the handler shares them with the student.
+    visible_to_reporter: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     changed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

@@ -46,6 +46,7 @@ class QuestionItem(BaseModel):
 class ContentListItem(BaseModel):
     """Item in content list."""
     id: int
+    slug: str | None = None
     content_type: ContentType
     title: str
     description: str | None
@@ -70,6 +71,11 @@ class ContentListResponse(BaseModel):
 # ==========================================
 # EXERCISE SCHEMAS
 # ==========================================
+
+class AnswerCheckRequest(BaseModel):
+    question_id: int
+    answer: str = Field(max_length=255)
+
 
 class ExerciseSubmitRequest(BaseModel):
     """Request to submit exercise result."""
@@ -191,9 +197,20 @@ class HistoryMinigameItem(BaseModel):
     played_at: datetime
 
 
+class HistoryQuizLevelItem(BaseModel):
+    """Best result on a quiz level."""
+    level_id: int
+    title: str
+    stars: int
+    best_score: float
+    completed_at: datetime | None
+
+
 class LearningHistoryResponse(BaseModel):
     """Student's complete learning history."""
     exercises: list[HistoryExerciseItem]
     booklets: list[HistoryBookletItem]
     minigames: list[HistoryMinigameItem]
+    quiz_levels: list[HistoryQuizLevelItem]
     total_points: int
+    points: dict[str, int]

@@ -21,7 +21,7 @@ async def authenticate_token(token: str, db: AsyncSession) -> User:
     except (ValueError, TypeError, KeyError):
         uid, sid = 0, None
     if not uid or not isinstance(sid, str):
-        raise HTTPException(401, "Phien dang nhap khong hop le", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(401, "Phiên đăng nhập không hợp lệ", headers={"WWW-Authenticate": "Bearer"})
     # One bounded query; no ORM-user cache and no recursive eager-loading graph.
     query = (select(User).join(AuthRefreshToken, AuthRefreshToken.user_id == User.id)
              .options(raiseload("*"), joinedload(User.role))
@@ -30,7 +30,7 @@ async def authenticate_token(token: str, db: AsyncSession) -> User:
                     AuthRefreshToken.expires_at > func.now()))
     user = (await db.execute(query)).scalar_one_or_none()
     if user is None:
-        raise HTTPException(401, "Phien da het han/thu hoi hoac tai khoan bi khoa",
+        raise HTTPException(401, "Phiên đã hết hạn hoặc tài khoản bị khóa",
                             headers={"WWW-Authenticate": "Bearer"})
     return user
 
@@ -40,7 +40,7 @@ async def get_current_user(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     if not credentials:
-        raise HTTPException(401, "Can dang nhap", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(401, "Bạn cần đăng nhập", headers={"WWW-Authenticate": "Bearer"})
     return await authenticate_token(credentials.credentials, db)
 
 
@@ -50,7 +50,7 @@ get_current_active_user = get_current_user
 def require_roles(*allowed_roles: str):
     async def check(current_user: Annotated[User, Depends(get_current_user)]) -> User:
         if not current_user.role or current_user.role.code not in allowed_roles:
-            raise HTTPException(403, "Ban khong co quyen truy cap")
+            raise HTTPException(403, "Bạn không có quyền truy cập")
         return current_user
     return check
 

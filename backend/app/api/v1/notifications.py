@@ -38,7 +38,7 @@ async def list_user_notifications(
 ):
     """Lay danh sach thong bao cua nguoi dung."""
     if user_id != actor.id:
-        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
+        raise HTTPException(403, "Bạn chỉ xem được thông báo của mình")
     notifications = await service.list_user_notifications(user_id, is_read, skip, limit)
     return api_list_response(
         data=[NotificationRead.model_validate(n) for n in notifications],
@@ -54,7 +54,7 @@ async def get_unread_count(
 ):
     """Dem so thong bao chua doc."""
     if user_id != actor.id:
-        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
+        raise HTTPException(403, "Bạn chỉ xem được thông báo của mình")
     count = await service.count_unread(user_id)
     return api_response(
         data={"user_id": user_id, "unread_count": count},
@@ -71,12 +71,12 @@ async def get_notification(
     """Lay thong tin chi tiet thong bao."""
     target = await service.get_notification(notification_id)
     if not target or target.user_id != actor.id:
-        raise HTTPException(404, "Thong bao khong ton tai")
+        raise HTTPException(404, "Thông báo không tồn tại")
     notification = await service.get_notification(notification_id)
     if not notification:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Thong bao khong ton tai", 404),
+            detail=api_error("Thông báo không tồn tại", 404),
         )
     return api_response(
         data=NotificationRead.model_validate(notification),
@@ -95,7 +95,7 @@ async def create_notification(
     from app.repositories.user_repository import UserRepository
     target = await UserRepository(service.session).get_by_id_with_profiles(data.user_id)
     if not target:
-        raise HTTPException(404, "Nguoi dung khong ton tai")
+        raise HTTPException(404, "Người dùng không tồn tại")
     require_user_access(actor, target, write=True)
     notification = await service.create_notification(data)
     return api_response(
@@ -114,7 +114,7 @@ async def mark_notifications_as_read(
 ):
     """Danh dau cac thong bao da doc."""
     if user_id != actor.id:
-        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
+        raise HTTPException(403, "Bạn chỉ xem được thông báo của mình")
     count = await service.mark_as_read(data.notification_ids, user_id)
     return api_response(
         data={"marked_count": count},
@@ -130,7 +130,7 @@ async def mark_all_as_read(
 ):
     """Danh dau tat ca thong bao da doc."""
     if user_id != actor.id:
-        raise HTTPException(403, "Chi duoc truy cap thong bao cua minh")
+        raise HTTPException(403, "Bạn chỉ xem được thông báo của mình")
     count = await service.mark_all_as_read(user_id)
     return api_response(
         data={"marked_count": count},
@@ -147,11 +147,11 @@ async def delete_notification(
     """Xoa thong bao."""
     target = await service.get_notification(notification_id)
     if not target or target.user_id != actor.id:
-        raise HTTPException(404, "Thong bao khong ton tai")
+        raise HTTPException(404, "Thông báo không tồn tại")
     success = await service.delete_notification(notification_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Thong bao khong ton tai", 404),
+            detail=api_error("Thông báo không tồn tại", 404),
         )
     return api_response(data=None, message="Xoa thong bao thanh cong")

@@ -57,7 +57,7 @@ async def get_school(
     if not school:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Truong khong ton tai", 404),
+            detail=api_error("Trường không tồn tại", 404),
         )
     return api_response(
         data=SchoolRead.model_validate(school),
@@ -73,7 +73,7 @@ async def create_school(
 ):
     """Tao truong moi."""
     if role_code(actor) != "SYSTEM_ADMIN":
-        raise HTTPException(403, "Chi quan tri he thong duoc tao truong")
+        raise HTTPException(403, "Chỉ quản trị hệ thống được tạo trường")
     try:
         school = await service.create_school(data)
         return api_response(
@@ -102,7 +102,7 @@ async def update_school(
     if not school:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Truong khong ton tai", 404),
+            detail=api_error("Trường không tồn tại", 404),
         )
     return api_response(
         data=SchoolRead.model_validate(school),
@@ -118,11 +118,11 @@ async def delete_school(
 ):
     """Xoa truong."""
     if role_code(actor) != "SYSTEM_ADMIN":
-        raise HTTPException(403, "Chi quan tri he thong duoc xoa truong")
+        raise HTTPException(403, "Chỉ quản trị hệ thống được xóa trường")
     success = await service.delete_school(school_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Truong khong ton tai", 404),
+            detail=api_error("Trường không tồn tại", 404),
         )
     return api_response(data=None, message="Xoa truong thanh cong")

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.deps import get_current_user
+from app.core.rate_limit import client_ip, limiter
 from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -65,6 +66,8 @@ async def register(
     Sau dang ky se tu dong dang nhap va tra ve tokens.
     """
     user_agent, ip_address = get_client_info(request)
+    # Generous: a whole class may register from one school network.
+    limiter.hit(f"register:{client_ip(request)}", 100, 3600)
 
     try:
         token_response = await service.register_student(
@@ -74,7 +77,7 @@ async def register(
         )
         return api_response(
             data=token_response.model_dump(),
-            message="Dang ky thanh cong",
+            message="Đăng ký thành công",
             status_code=201,
         )
     except UserExistsError as e:
@@ -99,6 +102,9 @@ async def login(
     Tra ve access token (JWT) va refresh token.
     """
     user_agent, ip_address = get_client_info(request)
+    # Only failures count, so a shared school network is not locked out by normal use.
+    attempts = f"login:{client_ip(request)}:{data.identifier.strip().lower()}"
+    limiter.check(attempts, 10, 900)
 
     try:
         token_response = await service.login(
@@ -109,9 +115,10 @@ async def login(
         )
         return api_response(
             data=token_response.model_dump(),
-            message="Dang nhap thanh cong",
+            message="Đăng nhập thành công",
         )
     except InvalidCredentialsError as e:
+        limiter.add(attempts, 900)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail=api_error(str(e), 401),
@@ -201,7 +208,7 @@ async def logout(
     if not success:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=api_error("Khong the dang xuat. Token khong hop le.", 400),
+            detail=api_error("Không thể đăng xuất. Phiên không hợp lệ.", 400),
         )
 
     message = "Da dang xuat thanh cong"
@@ -230,11 +237,7 @@ async def change_password(
             logout_other_devices=data.logout_other_devices,
         )
 
-        message = "Mat khau da duoc cap nhat. Vui long dang nhap lai tren tat ca thiet bi."
-        if data.logout_other_devices:
-            message += ". Cac phien dang nhap khac da bi dang xuat."
-
-        return api_response(data=None, message=message)
+        return api_response(data=None, message="Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại trên mọi thiết bị.")
 
     except InvalidCredentialsError as e:
         raise HTTPException(
@@ -246,6 +249,7 @@ async def change_password(
 @router.post("/forgot-password")
 async def forgot_password(
     data: ForgotPasswordRequest,
+    request: Request,
     service: AuthService = Depends(get_auth_service),
 ):
     """
@@ -254,6 +258,7 @@ async def forgot_password(
     Gui email chua link reset mat khau.
     Khong tiet lo email co ton tai hay khong (bao mat).
     """
+    limiter.hit(f"mail:{client_ip(request)}", 20, 3600)
     try:
         await service.forgot_password(data.email)
     except EmailUnavailableError as exc:
@@ -262,7 +267,7 @@ async def forgot_password(
     # Luon tra ve cung message (bao mat)
     return api_response(
         data=None,
-        message="Neu email ton tai, chung toi se gui huong dan reset mat khau.",
+        message="Nếu email tồn tại, chúng tôi sẽ gửi hướng dẫn đặt lại mật khẩu.",
     )
 
 
@@ -283,7 +288,7 @@ async def reset_password(
         )
         return api_response(
             data=None,
-            message="Mat khau da duoc cap nhat thanh cong.",
+            message="Mật khẩu đã được cập nhật.",
         )
 
     except InvalidTokenError as e:
@@ -294,12 +299,14 @@ async def reset_password(
 
 
 @router.post("/resend-verification")
-async def resend_verification(data: ForgotPasswordRequest, service: AuthService = Depends(get_auth_service)):
+async def resend_verification(data: ForgotPasswordRequest, request: Request,
+                              service: AuthService = Depends(get_auth_service)):
+    limiter.hit(f"mail:{client_ip(request)}", 20, 3600)
     try:
         await service.request_account_email(data.email, "verify")
     except EmailUnavailableError as exc:
         raise HTTPException(503, str(exc))
-    return api_response(data=None, message="Neu tai khoan can xac thuc, huong dan se duoc gui qua email.")
+    return api_response(data=None, message="Nếu tài khoản cần xác thực, hướng dẫn sẽ được gửi qua email.")
 
 
 @router.post("/verify-email")
@@ -308,4 +315,4 @@ async def verify_email(data: VerifyEmailRequest, service: AuthService = Depends(
         await service.verify_email(data.token)
     except InvalidTokenError as exc:
         raise HTTPException(400, str(exc))
-    return api_response(data=None, message="Email da duoc xac thuc.")
+    return api_response(data=None, message="Email đã được xác thực.")

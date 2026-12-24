@@ -2,11 +2,11 @@
 Services for Module 4 - Education.
 Business logic for educational content and student learning.
 """
-from datetime import date
-
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.education import EducationContent, ExerciseQuestion
+from app.models.education import BookletRead, ExerciseAttempt
+from app.models.quiz import QuizLevel, QuizLevelProgress
 from app.models.user import User
 from app.repositories.education_repository import (
     BookletReadRepository,
@@ -28,6 +28,7 @@ from app.schemas.education import (
     HistoryBookletItem,
     HistoryExerciseItem,
     HistoryMinigameItem,
+    HistoryQuizLevelItem,
     LearningHistoryResponse,
     MinigameResultResponse,
     QuestionItem,
@@ -105,6 +106,7 @@ class EducationService:
         items = [
             ContentListItem(
                 id=c.id,
+                slug=c.slug,
                 content_type=c.content_type,
                 title=c.title,
                 description=c.description,
@@ -140,6 +142,7 @@ class EducationService:
         
         return ContentDetail(
             id=content.id,
+            slug=content.slug,
             content_type=content.content_type,
             title=content.title,
             description=content.description,
@@ -152,6 +155,17 @@ class EducationService:
     # EXERCISE SUBMISSION
     # ==========================================
     
+    async def check_answer(self, content_id: int, question_id: int, answer: str) -> dict:
+        """Grade one answer and explain it."""
+        question = await self.question_repo.get_by_id(question_id)
+        if not question or question.content_id != content_id:
+            raise ContentNotFoundError(f"Question {question_id} not found")
+        return {
+            "correct": answer == question.correct_answer,
+            "correct_answer": question.correct_answer,
+            "explanation": question.explanation,
+        }
+
     async def submit_exercise(
         self,
         user: User,
@@ -362,12 +376,43 @@ class EducationService:
             for r in results
         ]
         
-        # Get total points
-        total_points = await self.minigame_repo.get_total_points(user.id)
+        levels = await self.db.execute(
+            select(QuizLevel.id, QuizLevel.set_title, QuizLevelProgress.stars, QuizLevelProgress.best_score,
+                   QuizLevelProgress.first_completed_at)
+            .join(QuizLevel, QuizLevel.id == QuizLevelProgress.level_id)
+            .where(QuizLevelProgress.user_id == user.id, QuizLevelProgress.stars > 0)
+            .order_by(QuizLevel.unlock_order))
+        quiz_levels = [HistoryQuizLevelItem(level_id=r[0], title=r[1], stars=r[2], best_score=float(r[3]),
+                                            completed_at=r[4]) for r in levels]
+        points = await self.points(user.id)
         
         return LearningHistoryResponse(
             exercises=exercises,
             booklets=booklets,
             minigames=minigames,
-            total_points=total_points,
+            quiz_levels=quiz_levels,
+            total_points=sum(points.values()),
+            points=points,
         )
+
+    async def points(self, user_id: int) -> dict[str, int]:
+        """Points by source. Only the best score counts, so repeating a quiz earns nothing new."""
+        best = (select(func.max(ExerciseAttempt.score).label("score"))
+                .where(ExerciseAttempt.user_id == user_id, ExerciseAttempt.score.is_not(None))
+                .group_by(ExerciseAttempt.content_id).subquery())
+        exercises = await self.db.scalar(select(func.coalesce(func.sum(best.c.score / 10), 0)))
+        # Breathing and poems have no score: 2 points per activity per day.
+        days = (select(ExerciseAttempt.content_id, func.date(ExerciseAttempt.completed_at))
+                .where(ExerciseAttempt.user_id == user_id, ExerciseAttempt.score.is_(None)).distinct().subquery())
+        practice = await self.db.scalar(select(func.count()).select_from(days))
+        booklets = await self.db.scalar(select(func.coalesce(func.sum(BookletRead.progress_percent / 10), 0))
+                                        .where(BookletRead.user_id == user_id))
+        stars = await self.db.scalar(select(func.coalesce(func.sum(QuizLevelProgress.stars), 0))
+                                     .where(QuizLevelProgress.user_id == user_id))
+        return {
+            "exercises": int(exercises),
+            "practice": 2 * int(practice),
+            "booklets": int(booklets),
+            "quiz": 5 * int(stars),
+            "minigames": int(await self.minigame_repo.get_total_points(user_id)),
+        }

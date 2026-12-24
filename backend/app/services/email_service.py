@@ -9,6 +9,7 @@ from pathlib import Path
 import resend
 
 from app.core.config import get_settings
+from app.core.labels import SEVERITY_LABELS
 
 settings = get_settings()
 
@@ -148,7 +149,7 @@ class EmailService:
         subject = f"{urgency_prefix}BÁO CÁO BẠO LỰC HỌC ĐƯỜNG - Mã #{report_id}"
 
         # Severity display
-        severity_display = "NGUY CẤP / CAO" if is_urgent else severity
+        severity_display = SEVERITY_LABELS.get(severity, severity)
         severity_color = "#C41E3A" if is_urgent else "#1a73e8"
 
         # Risk type Vietnamese

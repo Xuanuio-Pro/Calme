@@ -1,6 +1,7 @@
 """Validated environment configuration; production must supply its own secrets."""
 import json
 from functools import lru_cache
+from typing import Literal
 from urllib.parse import urlsplit
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -28,7 +29,11 @@ class Settings(BaseSettings):
     REPORT_RECIPIENT_EMAILS: str = ""
     EMAIL_ENABLED: bool = False
     OPENAI_API_KEY: str = ""
-    OPENAI_MODEL: str = "gpt-4.1-nano"
+    OPENAI_MODEL: str = "gpt-6-luna"
+    # "none" keeps chat replies fast; some larger models only accept "low" or higher.
+    OPENAI_REASONING_EFFORT: Literal["none", "low", "medium", "high"] = "none"
+    OPENAI_REALTIME_MODEL: str = "gpt-realtime-2.1-mini"
+    OPENAI_TRANSCRIBE_MODEL: str = "gpt-transcribe"
     STORAGE_DIR: str = "storage"
     MAX_UPLOAD_BYTES: int = Field(5 * 1024 * 1024, ge=1024, le=25 * 1024 * 1024)
     MAX_ATTACHMENTS: int = Field(5, ge=1, le=10)

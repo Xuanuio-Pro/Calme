@@ -1,5 +1,7 @@
 # Nền tảng Calmi: các sửa đổi và cấu hình còn cần điền
 
+> Tài liệu của đợt 18/10/2026. Các thay đổi sau đó nằm trong [CHANGELOG](../CHANGELOG.md): giao diện quản trị, giới hạn gọi, voice và ký APK đã được bổ sung.
+
 Cập nhật: 18/10/2026. Phạm vi đợt này là xác thực, phân quyền, báo cáo ẩn danh, file, database và build. Không bật dịch vụ AI/voice/email thật và không phát hành Google Play.
 
 ## 1. Checklist đã xử lý trong code
@@ -55,7 +57,7 @@ Copy `.env.example` thành `.env` trên môi trường cần chạy và điền 
 | `JWT_ALGORITHM` | Giữ `HS256` nếu chưa thiết kế đổi cơ chế khóa | HS256 |
 | `PUBLIC_WEB_URL` | URL web người dùng mở từ email; production bắt buộc HTTPS | `http://localhost:13000` |
 | `CORS_ORIGINS` | Các origin web được phép gọi API, không có path, ngăn bằng dấu phẩy hoặc JSON array | localhost/127.0.0.1:13000 |
-| `VITE_API_BASE_URL` | URL API công khai, được nhúng lúc **build web**; thay biến phải build lại web | `http://localhost:18000` trong image local |
+| `VITE_API_BASE_URL` | URL API công khai, được nhúng lúc **build web**; thay biến phải build lại web | `same-origin` trong Docker: web tự chuyển tiếp `/api` tới `API_UPSTREAM` |
 | `EMAIL_ENABLED` | Chuyển `true` sau khi hoàn tất cấu hình và thử gửi | false |
 | `RESEND_API_KEY` | Key Resend của môi trường; đủ quyền gửi từ domain đã xác minh | Để trống |
 | `EMAIL_FROM` | Ví dụ `Calmi <noreply@domain-cua-ban.vn>`; xác minh domain/DNS theo dashboard nhà cung cấp | Giá trị mẫu |
@@ -67,7 +69,9 @@ Copy `.env.example` thành `.env` trên môi trường cần chạy và điền 
 | `REFRESH_TOKEN_EXPIRE_DAYS` | Hạn phiên refresh | 7 ngày |
 | `REPORT_RECIPIENT_EMAILS` | Danh sách email BQT **trung tâm**, phân cách bằng dấu phẩy. Đây là allowlist toàn hệ thống và mặc định nhận báo cáo từ mọi trường | Trống; không gửi ra email ngoài |
 | `OPENAI_API_KEY` | Key phía backend, project/quota/billing phù hợp | Trống; chưa kiểm thử thật |
-| `OPENAI_MODEL` | Model text có quyền dùng; cần kiểm thử với tài khoản thật | Giá trị mẫu trong env |
+| `OPENAI_MODEL` | Model text có quyền dùng; cần kiểm thử với tài khoản thật | `gpt-6-luna` |
+| `OPENAI_REALTIME_MODEL`, `OPENAI_TRANSCRIBE_MODEL` | Model cho giọng nói | `gpt-realtime-2.1-mini`, `gpt-transcribe` |
+| `WEB_CONCURRENCY` | Số worker. Giữ 1 vì cache và giới hạn gọi nằm trong bộ nhớ tiến trình | 1 |
 | `STORAGE_DIR` | Folder riêng có quyền ghi của process, gắn volume bền vững; không mount public qua Nginx | `storage` / `/app/storage` trong Docker |
 | `MAX_UPLOAD_BYTES` | Giới hạn mỗi file, cả trước và sau xử lý | 5 MiB |
 | `MAX_ATTACHMENTS` | Số file tối đa mỗi báo cáo | 5 |

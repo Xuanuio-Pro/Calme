@@ -1,11 +1,22 @@
 """
 Service cho School - Xu ly logic nghiep vu lien quan den truong hoc.
 """
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import raiseload
 
 from app.models.school import School
 from app.repositories.school_repository import SchoolRepository
 from app.schemas.school import SchoolCreate, SchoolUpdate
+
+
+async def find_school_by_invite(session: AsyncSession, code: str) -> School | None:
+    """The active school this code belongs to; spaces, dashes and case do not matter."""
+    cleaned = "".join(ch for ch in code.upper() if ch.isalnum())
+    if not cleaned:
+        return None
+    return await session.scalar(select(School).options(raiseload("*")).where(
+        School.invite_code == cleaned, School.status == "ACTIVE"))
 
 
 class SchoolService:
@@ -54,7 +65,7 @@ class SchoolService:
         if data.code:
             existing = await self.school_repo.get_by_code(data.code)
             if existing:
-                raise ValueError(f"Ma truong '{data.code}' da ton tai")
+                raise ValueError(f"Mã trường '{data.code}' đã tồn tại")
         
         return await self.school_repo.create(data.model_dump())
     

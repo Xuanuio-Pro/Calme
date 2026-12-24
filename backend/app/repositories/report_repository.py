@@ -3,7 +3,7 @@ Repositories for Module 1 - Reports.
 """
 from datetime import datetime
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload, raiseload
 
@@ -13,7 +13,6 @@ from app.models.reports import (
     ReportAIAnalysis,
     ReportAttachment,
     ReportDestination,
-    ReportStatusHistory,
 )
 from app.repositories.base import BaseRepository
 
@@ -36,7 +35,7 @@ class IncidentTypeRepository(BaseRepository[IncidentType]):
         result = await self.session.execute(
             select(IncidentType)
             .where(IncidentType.is_active == True)
-            .order_by(IncidentType.name)
+            .order_by(IncidentType.code == "OTHER", IncidentType.name)
         )
         return list(result.scalars().all())
 
@@ -82,86 +81,6 @@ class ReportRepository(BaseRepository[Report]):
             .limit(limit)
         )
         return list(result.scalars().all())
-
-    async def list_for_receiver(
-        self,
-        receiver_user_id: int,
-        school_id: int | None = None,
-        status: str | None = None,
-        severity_level: str | None = None,
-        incident_type_id: int | None = None,
-        from_date: datetime | None = None,
-        to_date: datetime | None = None,
-        skip: int = 0,
-        limit: int = 20,
-    ) -> list[Report]:
-        """List reports where user is a destination."""
-        # Subquery to find report IDs where user is destination
-        dest_subq = (
-            select(ReportDestination.report_id)
-            .where(ReportDestination.destination_user_id == receiver_user_id)
-            .distinct()
-        )
-
-        query = (
-            select(Report).options(raiseload("*"))
-            .options(selectinload(Report.incident_type))
-            .where(
-                and_(
-                    Report.id.in_(dest_subq),
-                    Report.deleted_at.is_(None),
-                )
-            )
-        )
-
-        query = query.where(Report.school_id == school_id) if school_id is not None else query.where(False)
-
-        # Apply filters
-        if status:
-            query = query.where(Report.status == status)
-        if severity_level:
-            query = query.where(Report.severity_level == severity_level)
-        if incident_type_id:
-            query = query.where(Report.incident_type_id == incident_type_id)
-        if from_date:
-            query = query.where(Report.submitted_at >= from_date)
-        if to_date:
-            query = query.where(Report.submitted_at <= to_date)
-
-        result = await self.session.execute(
-            query.order_by(Report.submitted_at.desc())
-            .offset(skip)
-            .limit(limit)
-        )
-        return list(result.scalars().all())
-
-    async def is_receiver(self, report_id: int, user_id: int) -> bool:
-        """Check if user is a destination for this report."""
-        result = await self.session.execute(
-            select(ReportDestination.id)
-            .where(
-                and_(
-                    ReportDestination.report_id == report_id,
-                    ReportDestination.destination_user_id == user_id,
-                )
-            )
-            .limit(1)
-        )
-        return result.scalar_one_or_none() is not None
-
-    async def update_status(
-        self,
-        report_id: int,
-        new_status: str,
-    ) -> Report | None:
-        """Update report status."""
-        report = await self.get_by_id(report_id)
-        if report:
-            report.status = new_status
-            report.updated_at = datetime.utcnow()
-            await self.session.commit()
-            await self.session.refresh(report)
-        return report
 
     async def update_ai_result(
         self,
@@ -251,36 +170,3 @@ class ReportAttachmentRepository(BaseRepository[ReportAttachment]):
             .where(ReportAttachment.file_id == file_id)
         )
         return result.scalar_one_or_none()
-
-
-class ReportStatusHistoryRepository(BaseRepository[ReportStatusHistory]):
-    """Repository for ReportStatusHistory."""
-
-    def __init__(self, session: AsyncSession):
-        super().__init__(ReportStatusHistory, session)
-
-    async def list_by_report(self, report_id: int) -> list[ReportStatusHistory]:
-        """Get status history for a report."""
-        result = await self.session.execute(
-            select(ReportStatusHistory)
-            .where(ReportStatusHistory.report_id == report_id)
-            .order_by(ReportStatusHistory.changed_at)
-        )
-        return list(result.scalars().all())
-
-    async def add_entry(
-        self,
-        report_id: int,
-        from_status: str | None,
-        to_status: str,
-        changed_by_user_id: int | None,
-        note: str | None = None,
-    ) -> ReportStatusHistory:
-        """Add a new status history entry."""
-        return await self.create({
-            "report_id": report_id,
-            "from_status": from_status,
-            "to_status": to_status,
-            "changed_by_user_id": changed_by_user_id,
-            "note": note,
-        })

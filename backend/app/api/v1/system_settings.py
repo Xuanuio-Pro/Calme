@@ -80,7 +80,7 @@ async def get_setting(
     if not setting:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Cau hinh khong ton tai", 404),
+            detail=api_error("Cấu hình không tồn tại", 404),
         )
     return api_response(
         data=SystemSettingRead.model_validate(setting),
@@ -119,7 +119,7 @@ async def update_setting(
     if not setting:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Cau hinh khong ton tai", 404),
+            detail=api_error("Cấu hình không tồn tại", 404),
         )
     return api_response(
         data=SystemSettingRead.model_validate(setting),
@@ -137,6 +137,6 @@ async def delete_setting(
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Cau hinh khong ton tai", 404),
+            detail=api_error("Cấu hình không tồn tại", 404),
         )
     return api_response(data=None, message="Xoa cau hinh thanh cong")

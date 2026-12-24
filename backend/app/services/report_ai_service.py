@@ -6,6 +6,7 @@ OPTIMIZED: Uses shared AsyncOpenAI client with connection pooling.
 """
 import base64
 import json
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -14,20 +15,23 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
+from app.core.openai_client import chat_params, get_async_openai_client
 from app.models.reports import Report, ReportAIAnalysis
 from app.repositories.report_repository import (
     ReportAIAnalysisRepository,
     ReportAttachmentRepository,
     ReportRepository,
 )
+from app.services.risk_detector_service import get_risk_detector
 
+logger = logging.getLogger(__name__)
 settings = get_settings()
 
 
 @dataclass
 class AIAnalysisResult:
     """Result from AI analysis."""
-    severity_level: str  # LOW, MEDIUM, HIGH, EMERGENCY
+    severity_level: str  # UNASSESSED, LOW, MEDIUM, HIGH, EMERGENCY
     risk_type: str | None  # BULLYING, SELF_HARM, HARASSMENT, OTHER
     guidance: str  # For student
     receiver_guidance: str  # For teacher/counselor
@@ -35,7 +39,46 @@ class AIAnalysisResult:
     model_name: str
 
 
-# System prompt for AI analysis
+STUDENT_GUIDANCE = (
+    "• Cảm ơn bạn đã dũng cảm nói ra. Chuyện này không phải lỗi của bạn.\n"
+    "• Nếu bạn đang gặp nguy hiểm, hãy đến chỗ có người lớn và gọi 113, 115 hoặc 111 (miễn phí, 24/7).\n"
+    "• Kể với bố mẹ, thầy cô hoặc một người lớn bạn tin tưởng.\n"
+    "• Giữ lại tin nhắn, hình ảnh liên quan nếu có.\n"
+    "• Theo dõi phản hồi trong mục Thư đã gửi."
+)
+RECEIVER_GUIDANCE = (
+    "• Đọc kỹ nội dung và tự đánh giá mức độ khẩn cấp.\n"
+    "• Nếu có dấu hiệu nguy hiểm, liên hệ gia đình và cơ quan chức năng ngay.\n"
+    "• Chuyển trạng thái sang Đang xử lý để học sinh biết đã có người tiếp nhận."
+)
+
+
+def as_text(value) -> str:
+    """Models sometimes return the bullet points as a list."""
+    if isinstance(value, list):
+        return "\n".join(f"• {str(item).lstrip('• ')}" for item in value)
+    return value.strip() if isinstance(value, str) else ""
+
+
+def raise_to_floor(level: str, incident_code: str | None) -> str:
+    """Self-harm and abuse are never shown below HIGH, whatever the text or the model says."""
+    if incident_code in {"SELF_HARM", "ABUSE"} and level not in {"HIGH", "EMERGENCY"}:
+        return "HIGH"
+    return level
+
+
+def assess_with_rules(report: Report) -> AIAnalysisResult:
+    """Without AI only clear warning words raise the level; everything else waits for a person."""
+    found = get_risk_detector().analyze(f"{report.title or ''}\n{report.content}")
+    level = {"CRITICAL": "EMERGENCY", "HIGH": "HIGH"}.get(found.risk_level, "UNASSESSED")
+    note = "• Chưa có đánh giá của AI cho báo cáo này."
+    if level != "UNASSESSED":
+        note += f" Hệ thống nhận thấy từ khóa cần chú ý: {', '.join(sorted(found.signals))}."
+    receiver = f"{note}\n{RECEIVER_GUIDANCE}"
+    return AIAnalysisResult(level, found.risk_type if level != "UNASSESSED" else None, STUDENT_GUIDANCE,
+                            receiver, {"response": {"receiver_guidance": receiver}}, "keyword-rules")
+
+
 # System prompt for AI analysis
 ANALYSIS_PROMPT = """Bạn là chuyên gia tâm lý học đường với 20 năm kinh nghiệm tư vấn học sinh. Phân tích báo cáo bạo lực học đường và đưa ra lời khuyên cụ thể.
 
@@ -84,7 +127,7 @@ VÍ DỤ TỐT:
     "severity_level": "MEDIUM",
     "risk_type": "BULLYING",
     "guidance": "• Hãy bình tĩnh, con đã rất dũng cảm khi báo cáo điều này\\n• Tránh xa những người đã trêu chọc con trong thời gian tới\\n• Nói chuyện với thầy cô hoặc bố mẹ về việc này\\n• Ghi lại chi tiết nếu việc này tiếp tục xảy ra\\n• Nhớ rằng con không có lỗi gì cả",
-    "receiver_guidance": "• Tiếp nhận thông tin và kiểm tra xác minh vụ việc qua liên hệ với nhà trường\\n• Phối hợp với nhà trường {{tên_trường}} để có biện pháp bảo vệ nạn nhân\\n• Phản hồi tình trạng xử lý để chúng tôi cập nhật trên hệ thống"
+    "receiver_guidance": "• Tiếp nhận thông tin và kiểm tra xác minh vụ việc qua liên hệ với nhà trường\\n• Phối hợp với nhà trường để có biện pháp bảo vệ nạn nhân\\n• Phản hồi tình trạng xử lý để chúng tôi cập nhật trên hệ thống"
 }}
 
 LƯU Ý: Dùng \\n để xuống dòng. Mỗi bullet point phải là hành động CỤ THỂ, KHÔNG chung chung."""
@@ -104,9 +147,10 @@ class ReportAIService:
         self.analysis_repo = ReportAIAnalysisRepository(session)
         self.attach_repo = ReportAttachmentRepository(session)
         self.model_name = settings.OPENAI_MODEL
-        # OPTIMIZED: Use shared client with connection pooling
-        from app.core.openai_client import get_async_openai_client
-        self.client = get_async_openai_client() if settings.OPENAI_API_KEY else None
+
+    @property
+    def client(self):
+        return get_async_openai_client()
 
     def _encode_image_to_base64(self, file_path: str) -> str | None:
         """Encode image file to base64 string."""
@@ -175,30 +219,19 @@ class ReportAIService:
 
         messages.append({"role": "user", "content": user_content})
 
-        try:
-            # OPTIMIZED: Use async client for non-blocking
-            response = await self.client.chat.completions.create(
-                model=self.model_name,
-                messages=messages,
-                response_format={"type": "json_object"},
-                max_tokens=500,  # Limit response for speed
-            )
-            content = response.choices[0].message.content
-            if not content:
-                raise ValueError("Empty response from OpenAI")
-            result = json.loads(content)
-        except Exception as e:
-            # Fallback for error handling
-            print(f"[ReportAI] Analysis Error: {e}")
-            result = {}
-
-        severity_level = result.get("severity_level", "LOW")
-        risk_type = result.get("risk_type", "OTHER")
-        guidance = result.get("guidance", "• Cảm ơn con đã dũng cảm báo cáo\n• Hãy nói chuyện với thầy cô hoặc bố mẹ về điều này\n• Chúng mình sẽ hỗ trợ con")
-        receiver_guidance = result.get("receiver_guidance", "• Gặp học sinh để thể hiện sự quan tâm\n• Thu thập thêm thông tin chi tiết\n• Theo dõi tình hình")
-
-        if severity_level not in ["LOW", "MEDIUM", "HIGH", "EMERGENCY"]:
-            severity_level = "LOW"
+        response = await self.client.chat.completions.create(
+            messages=messages,
+            response_format={"type": "json_object"},
+            **chat_params(900),
+        )
+        result = json.loads(response.choices[0].message.content or "")
+        severity_level = result.get("severity_level") if isinstance(result, dict) else None
+        if severity_level not in ("LOW", "MEDIUM", "HIGH", "EMERGENCY"):
+            raise ValueError("Unusable severity from the model")
+        risk_type = str(result.get("risk_type") or "OTHER")[:50]
+        guidance = as_text(result.get("guidance")) or STUDENT_GUIDANCE
+        receiver_guidance = as_text(result.get("receiver_guidance")) or RECEIVER_GUIDANCE
+        result["receiver_guidance"] = receiver_guidance
 
         raw_result = {
             "analyzed_at": datetime.utcnow().isoformat(),
@@ -218,12 +251,10 @@ class ReportAIService:
 
     async def analyze_and_save(self, report: Report) -> AIAnalysisResult:
         """Analyze report (with attachments) and save results to database."""
-        if self.client is None:
-            return AIAnalysisResult("LOW", None,
-                "Bao cao da duoc luu. Chua co danh gia AI; can nguoi tiep nhan xem xet.",
-                "Chua danh gia muc do rui ro tu dong; vui long xem xet bao cao.",
-                {"status": "NOT_CONFIGURED"}, "disabled")
-        report_id = report.id # Cache ID prevent expiration issue after commit
+        report_id = report.id  # Cache ID prevent expiration issue after commit
+        incident_code = report.incident_type.code if report.incident_type else None
+        if not get_settings().OPENAI_API_KEY:
+            return await self._save(report_id, assess_with_rules(report), incident_code)
 
         # Get image attachments
         image_paths = []
@@ -234,8 +265,15 @@ class ReportAIService:
                 if file_path:
                     image_paths.append(file_path)
 
-        result = await self.analyze_report(report, image_paths)
+        try:
+            result = await self.analyze_report(report, image_paths)
+        except Exception:
+            logger.exception("AI analysis of report %s failed; using keyword rules", report_id)
+            result = assess_with_rules(report)
+        return await self._save(report_id, result, incident_code)
 
+    async def _save(self, report_id: int, result: AIAnalysisResult, incident_code: str | None) -> AIAnalysisResult:
+        result.severity_level = raise_to_floor(result.severity_level, incident_code)
         await self.analysis_repo.create({
             "report_id": report_id,
             "model_name": result.model_name,

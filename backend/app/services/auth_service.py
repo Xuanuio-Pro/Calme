@@ -18,6 +18,7 @@ from app.models.account_action import AccountActionToken
 from app.models.role import Role
 from app.schemas.auth import RegisterRequest, TokenResponse, UserInfo
 from app.services.email_service import get_email_service
+from app.services.school_service import find_school_by_invite
 
 settings = get_settings()
 logger = logging.getLogger(__name__)
@@ -76,17 +77,23 @@ class AuthService:
     async def register_student(self, data: RegisterRequest, user_agent=None, ip_address=None):
         # Public signup must not self-assign membership of a school.
         if data.school_id is not None:
-            raise UserExistsError("Vui long de quan tri vien gan truong cho tai khoan")
+            raise UserExistsError("Vui lòng dùng mã trường do nhà trường cung cấp")
+        school = None
+        if data.invite_code and data.invite_code.strip():
+            school = await find_school_by_invite(self.session, data.invite_code)
+            if school is None:
+                raise UserExistsError("Mã trường không đúng. Bạn có thể để trống và tham gia trường sau.")
         role = (await self.session.execute(select(Role).where(Role.code == "STUDENT"))).scalar_one()
         user = User(username=data.username, email=str(data.email).lower(),
                     full_name=data.full_name, phone=data.phone, role_id=role.id,
+                    school_id=school.id if school else None,
                     password_hash=await asyncio.to_thread(hash_password, data.password), status="ACTIVE")
         self.session.add(user)
         try:
             await self.session.commit()
         except IntegrityError:
             await self.session.rollback()
-            raise UserExistsError("Ten dang nhap, email hoac so dien thoai da duoc su dung")
+            raise UserExistsError("Tên đăng nhập, email hoặc số điện thoại đã được sử dụng")
         user = (await self.session.execute(self.user_query().where(User.id == user.id))).scalar_one()
         if settings.EMAIL_ENABLED:
             await self.request_account_email(user.email, "verify")
@@ -111,11 +118,11 @@ class AuthService:
             (User.username == identifier) | (func.lower(User.email) == identifier.lower()),
             User.deleted_at.is_(None)).with_for_update(of=User))).scalar_one_or_none()
         if not user or not user.password_hash or not await asyncio.to_thread(verify_password, password, user.password_hash):
-            raise InvalidCredentialsError("Sai ten dang nhap hoac mat khau")
+            raise InvalidCredentialsError("Sai tên đăng nhập hoặc mật khẩu")
         if user.status != "ACTIVE":
-            raise UserNotActiveError("Tai khoan da bi khoa")
+            raise UserNotActiveError("Tài khoản đã bị khóa")
         if settings.REQUIRE_EMAIL_VERIFICATION and not user.is_email_verified:
-            raise UserNotActiveError("Vui long xac thuc email truoc khi dang nhap")
+            raise UserNotActiveError("Vui lòng xác thực email trước khi đăng nhập")
         user.last_login_at = utcnow()
         return await self._issue_session(user, user_agent, ip_address)
 
@@ -166,7 +173,7 @@ class AuthService:
         locked = (await self.session.execute(self.user_query().where(User.id == user.id)
                   .with_for_update(of=User).execution_options(populate_existing=True))).scalar_one()
         if not locked.password_hash or not await asyncio.to_thread(verify_password, current_password, locked.password_hash):
-            raise InvalidCredentialsError("Mat khau hien tai khong dung")
+            raise InvalidCredentialsError("Mật khẩu hiện tại không đúng")
         locked.password_hash = await asyncio.to_thread(hash_password, new_password)
         # Every password change invalidates all sessions, including the current one.
         await revoke_user_sessions(self.session, locked.id)
@@ -177,7 +184,7 @@ class AuthService:
 
     async def request_account_email(self, email, purpose):
         if not settings.EMAIL_ENABLED or not settings.RESEND_API_KEY:
-            raise EmailUnavailableError("Email chua duoc cau hinh")
+            raise EmailUnavailableError("Máy chủ chưa cấu hình gửi email. Hãy nhờ quản trị trường đặt lại mật khẩu.")
         user = (await self.session.execute(self.user_query().where(
             func.lower(User.email) == email.lower(), User.status == "ACTIVE", User.deleted_at.is_(None)
         ).with_for_update(of=User))).scalar_one_or_none()
@@ -200,8 +207,8 @@ class AuthService:
         await self.session.commit()
         # Fragment is not sent to the web server in access logs.
         link = settings.PUBLIC_WEB_URL.rstrip("/") + "/#" + urlencode({"auth": purpose, "token": raw})
-        subject = "Dat lai mat khau Calmi" if purpose == "reset" else "Xac thuc email Calmi"
-        html = f'<p>{subject}</p><p><a href="{escape(link, quote=True)}">Tiep tuc</a></p><p>Lien ket het han sau {hours} gio. Neu khong yeu cau, hay bo qua email nay.</p>'
+        subject = "Đặt lại mật khẩu Calmi" if purpose == "reset" else "Xác thực email Calmi"
+        html = f'<p>{subject}</p><p><a href="{escape(link, quote=True)}">Tiếp tục</a></p><p>Liên kết hết hạn sau {hours} giờ. Nếu bạn không yêu cầu, hãy bỏ qua email này.</p>'
         try:
             result = await asyncio.to_thread(get_email_service().send, user.email, subject, html)
             if not result or not result.get("id"):

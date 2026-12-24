@@ -59,13 +59,13 @@ async def get_user(
     """Lay thong tin chi tiet nguoi dung."""
     target = await service.get_user(user_id)
     if not target:
-        raise HTTPException(404, "Nguoi dung khong ton tai")
+        raise HTTPException(404, "Người dùng không tồn tại")
     require_user_access(actor, target)
     user = await service.get_user(user_id)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Nguoi dung khong ton tai", 404),
+            detail=api_error("Người dùng không tồn tại", 404),
         )
     return api_response(
         data=UserRead.model_validate(user),
@@ -110,7 +110,7 @@ async def update_user(
     """Cap nhat thong tin nguoi dung."""
     target = await service.get_user(user_id)
     if not target:
-        raise HTTPException(404, "Nguoi dung khong ton tai")
+        raise HTTPException(404, "Người dùng không tồn tại")
     require_user_access(actor, target, write=True)
     await validate_user_assignment(actor, data, service.session, target)
     try:
@@ -120,7 +120,7 @@ async def update_user(
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Nguoi dung khong ton tai", 404),
+            detail=api_error("Người dùng không tồn tại", 404),
         )
     return api_response(
         data=UserRead.model_validate(user),
@@ -140,12 +140,12 @@ async def delete_user(
     """
     target = await service.get_user(user_id)
     if not target:
-        raise HTTPException(404, "Nguoi dung khong ton tai")
+        raise HTTPException(404, "Người dùng không tồn tại")
     require_user_access(actor, target, write=True)
     success = await service.delete_user(user_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Nguoi dung khong ton tai", 404),
+            detail=api_error("Người dùng không tồn tại", 404),
         )
     return api_response(data=None, message="Xoa nguoi dung thanh cong")

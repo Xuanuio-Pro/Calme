@@ -164,7 +164,7 @@ class FoundationIntegration(unittest.IsolatedAsyncioTestCase):
         output=io.BytesIO()
         exif=Image.Exif();exif[315]='Private Student Name'
         Image.new('RGB',(30,30),'red').save(output,format='JPEG',exif=exif)
-        incident=await self.db.fetchval('SELECT id FROM incident_types LIMIT 1')
+        incident=await self.db.fetchval('SELECT id FROM incident_types WHERE is_active ORDER BY id LIMIT 1')
         dest=[{'destination_type':'INTERNAL_USER','destination_user_id':self.ids['teacher']},{'destination_type':'SUPPORT_ORG','destination_support_org_id':self.o1}]
         r=await self.request('POST','/api/v1/reports/','student',data={'content':'Private report content','incident_type_id':incident,'is_anonymous':'true','destinations_json':json.dumps(dest)},files={'files':('../../Private Student.jpg',output.getvalue(),'image/jpeg')})
         self.assertEqual(r.status_code,200,r.text)

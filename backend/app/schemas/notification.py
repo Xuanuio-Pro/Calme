@@ -22,6 +22,7 @@ class NotificationRead(NotificationBase):
     """Schema tra ve khi doc Notification."""
     id: int
     user_id: int
+    report_id: int | None = None
     is_read: bool
     read_at: datetime | None
     created_at: datetime

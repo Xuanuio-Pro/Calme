@@ -2,13 +2,17 @@
 Report Routing Service - Route reports to destinations.
 Handles in-app notifications and email sending with AI analysis and attachments.
 """
-from datetime import datetime
 import asyncio
+import logging
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
+from app.core.labels import SEVERITY_LABELS
+from app.models.notification import Notification
 from app.models.reports import Report, ReportDestination
+from app.models.role import Role
+from app.models.user import User
 from app.repositories.notification_repository import NotificationRepository
 from app.repositories.report_repository import (
     ReportAttachmentRepository,
@@ -16,6 +20,8 @@ from app.repositories.report_repository import (
 )
 from app.services.email_service import get_email_service
 from app.services.report_ai_service import AIAnalysisResult
+
+logger = logging.getLogger(__name__)
 
 
 class ReportRoutingService:
@@ -37,6 +43,8 @@ class ReportRoutingService:
         ai_result: AIAnalysisResult | None = None,
     ) -> None:
         """Route a report to all its destinations."""
+        if not report.destinations:
+            await self._alert_system_admins(report)
         for dest in report.destinations:
             try:
                 if dest.destination_type == "INTERNAL_USER":
@@ -45,7 +53,8 @@ class ReportRoutingService:
                     await self._route_to_support_org(report, dest)
                 elif dest.destination_type == "EMAIL":
                     await self._route_to_email(report, dest, ai_result)
-            except Exception as e:
+            except Exception:
+                logger.exception("Delivery of report %s failed", report.id)
                 await self.dest_repo.update_status(
                     dest.id,
                     status="FAILED",
@@ -62,12 +71,14 @@ class ReportRoutingService:
         if not dest.destination_user_id:
             raise ValueError("destination_user_id is required")
 
-        content = f"Bạn có một báo cáo mới cần xử lý. Mức độ: {report.severity_level}."
+        level = SEVERITY_LABELS.get(report.severity_level, report.severity_level)
+        content = f"Bạn có một báo cáo mới cần xử lý. Mức độ: {level}."
         if ai_result and ai_result.receiver_guidance:
             content += f"\n\n🤖 Hướng dẫn: {ai_result.receiver_guidance}"
 
         await self.notif_repo.create({
             "user_id": dest.destination_user_id,
+            "report_id": report.id,
             "type": "REPORT_RECEIVED",
             "title": f"Báo cáo mới: {report.incident_type.name if report.incident_type else 'Báo cáo'}",
             "content": content,
@@ -81,8 +92,30 @@ class ReportRoutingService:
         report: Report,
         dest: ReportDestination,
     ) -> None:
-        """Route to support organization."""
+        """Notify every active account of the organisation."""
+        members = (await self.session.scalars(select(User.id).where(
+            User.support_org_id == dest.destination_support_org_id,
+            User.status == "ACTIVE", User.deleted_at.is_(None)))).all()
+        if not members:
+            # Nobody can open it yet; the report waits in the organisation's list.
+            await self.dest_repo.update_status(dest.id, status="PENDING", error="Organisation has no active account")
+            return
+        level = SEVERITY_LABELS.get(report.severity_level, report.severity_level)
+        self.session.add_all([Notification(
+            user_id=uid, report_id=report.id, type="REPORT_RECEIVED", is_read=False,
+            title=f"Báo cáo mới: {report.incident_type.name if report.incident_type else 'Báo cáo'}",
+            content=f"Tổ chức của bạn có một báo cáo mới cần xử lý. Mức độ: {level}.") for uid in members])
         await self.dest_repo.update_status(dest.id, status="SENT")
+
+    async def _alert_system_admins(self, report: Report) -> None:
+        """A report without any recipient must still reach a person."""
+        admins = (await self.session.scalars(select(User.id).join(Role).where(
+            Role.code == "SYSTEM_ADMIN", User.status == "ACTIVE", User.deleted_at.is_(None)))).all()
+        self.session.add_all([Notification(
+            user_id=uid, report_id=report.id, type="REPORT_RECEIVED", is_read=False,
+            title="Báo cáo chưa có người nhận",
+            content="Một học sinh gửi báo cáo nhưng chưa có trường hoặc tổ chức nào tiếp nhận.") for uid in admins])
+        await self.session.commit()
 
     async def _route_to_email(
         self,
