@@ -7,15 +7,17 @@ Repo này gồm ba phần của cùng một hệ thống:
 | Thư mục | Vai trò | Công nghệ |
 | --- | --- | --- |
 | [`backend/`](backend/) | API, xác thực, nghiệp vụ, AI, lưu trữ | Python 3.12, FastAPI, SQLAlchemy async, PostgreSQL, OpenAI, Resend |
-| [`web/`](web/) | Giao diện web ưu tiên điện thoại | React 19, Vite 7, Tailwind CSS, Axios |
-| [`mobile/`](mobile/) | App Android/iOS bọc web trong WebView | Flutter, `webview_flutter`, `url_launcher`, `permission_handler` |
+| [`web/`](web/) | Giao diện web ưu tiên điện thoại, kèm nginx chuyển tiếp `/api` | React 19, Vite 7, Tailwind CSS, Axios |
+| [`mobile/`](mobile/) | App Android/iOS bọc web trong WebView | Flutter, `webview_flutter`, `image_picker`, `url_launcher`, `permission_handler` |
 
-App mobile không chứa giao diện riêng. Nó mở web theo địa chỉ `APP_WEB_URL` truyền vào lúc build, nên web và API phải chạy ở một địa chỉ mà điện thoại truy cập được.
+App mobile không chứa giao diện riêng, chỉ mở web của máy chủ Calmi. Lần đầu mở app sẽ hỏi địa chỉ máy chủ và nhớ lại cho các lần sau.
 
 ```text
-Điện thoại (Flutter WebView) ──► web (React, cổng 3000) ──► API (FastAPI, cổng 8000) ──► PostgreSQL
-                                                              └──► OpenAI (chat, voice, tóm tắt)
+Điện thoại / trình duyệt ──► web (nginx, cổng 13000) ──► /api ──► API (FastAPI) ──► PostgreSQL
+                                                                   └──► OpenAI, Resend
 ```
+
+Điện thoại chỉ cần truy cập được **một** địa chỉ là địa chỉ của web.
 
 ## Chạy toàn bộ hệ thống ở máy local
 
@@ -31,14 +33,17 @@ docker compose up --build
 | API docs | http://localhost:18000/docs |
 | Health | http://localhost:18000/health |
 
-Lần chạy đầu, API tự tạo schema, chạy migration, nạp bộ quiz và các lời nhắn hằng ngày nếu database còn trống. Sau đó đăng ký một tài khoản ngay trên web là dùng được.
+Lần chạy đầu, API tự tạo schema, chạy migration và nạp bộ quiz. Sau đó đăng ký một tài khoản ngay trên web là dùng được.
 
 Các biến tuỳ chọn, đặt trong shell hoặc file `.env` ở thư mục gốc (file này không được commit):
 
 | Biến | Mặc định | Ghi chú |
 | --- | --- | --- |
 | `OPENAI_API_KEY` | trống | Thiếu key thì chat, voice và tóm tắt cảm xúc báo "tạm ngưng"; các chức năng khác vẫn chạy |
-| `API_PORT`, `WEB_PORT` | `18000`, `13000` | Đổi cổng thì phải `--build` lại, vì bundle web nhúng sẵn URL API |
+| `API_PORT`, `WEB_PORT` | `18000`, `13000` | Cổng API chỉ mở cho chính máy này |
+| `BIND_ADDRESS` | `127.0.0.1` | Đặt `0.0.0.0` để điện thoại cùng mạng mở được web |
+| `PUBLIC_WEB_URL` | `http://localhost:13000` | Địa chỉ dùng trong liên kết của email |
+| `EMAIL_ENABLED`, `RESEND_API_KEY`, `EMAIL_FROM` | tắt | Bật email xác thực, đặt lại mật khẩu, báo có thư mới |
 | `POSTGRES_PASSWORD`, `SECRET_KEY` | giá trị dev | Chỉ dùng cho máy local |
 
 Muốn có thêm dữ liệu mẫu (trường, tài khoản demo, nội dung học tập):
@@ -47,33 +52,44 @@ Muốn có thêm dữ liệu mẫu (trường, tài khoản demo, nội dung h�
 docker compose exec api python db_init.py --seed
 ```
 
-Seed tạo các tài khoản `student01`, `teacher01`, `admin01`... với mật khẩu `Password123!`. Chỉ dùng ở môi trường dev.
+Seed tạo các tài khoản sau, cùng mật khẩu `Password123!`. Chỉ dùng ở môi trường dev.
+
+| Tài khoản | Vai trò | Thấy gì trong app |
+| --- | --- | --- |
+| `student01`, `student02`, `student03` | Học sinh | Toàn bộ chức năng cho học sinh |
+| `teacher01`, `counselor01` | Giáo viên, tư vấn viên | Thư gửi đích danh hoặc được giao, tin tức |
+| `admin01` | Quản trị trường | Thư của trường, tài khoản, lớp, mã trường, tin tức |
+| `org01` | Tổ chức hỗ trợ | Thư gửi tới tổ chức, tin tức |
+| `system01` | Quản trị hệ thống | Trường, tổ chức, tài khoản, tin tức, thư chưa có nơi nhận |
 
 `docker-compose.yml` ở thư mục gốc chỉ dành cho phát triển. Cấu hình production (HTTPS, secret, email, CORS, backup) xem [backend/FOUNDATION.md](backend/FOUNDATION.md) và [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md).
 
-## Chạy app Android trên emulator
+## Cài app Android (APK)
 
-Yêu cầu: Flutter (đã kiểm thử với 3.47.7), Android SDK và NDK `28.2.13676358` (Gradle tự yêu cầu đúng bản này).
+1. Trên máy chủ, tạo file `.env` ở thư mục gốc rồi chạy lại `docker compose up -d`:
+
+   ```text
+   BIND_ADDRESS=0.0.0.0
+   PUBLIC_WEB_URL=http://<IP máy tính>:13000
+   ```
+
+   Xem IP bằng `ipconfig`. Nếu Windows hỏi tường lửa, cho phép Docker trên mạng riêng. Việc này mở web cho mọi máy cùng mạng, nên đừng dùng tài khoản demo với dữ liệu thật.
+2. Chép file APK sang điện thoại (Android 7 trở lên), mở file và cho phép cài từ nguồn này.
+3. Mở app, nhập `<IP máy tính>:13000`, bấm **Kết nối**. Muốn đổi về sau, bấm **Đổi máy chủ** ở màn đăng nhập.
+
+App chỉ nhận HTTP thường trong mạng nội bộ; địa chỉ công khai bắt buộc là HTTPS. **Trò chuyện bằng giọng nói cần HTTPS** vì trình duyệt không cấp micro cho trang HTTP. Các chức năng khác chạy được qua Wi-Fi nội bộ.
+
+### Tự build APK
+
+Yêu cầu: Flutter 3.47.7, JDK 17, Android SDK 36 và NDK `28.2.13676358`.
 
 ```bash
-docker compose up -d
-adb reverse tcp:13000 tcp:13000
-adb reverse tcp:18000 tcp:18000
-
 cd mobile
 flutter pub get
-flutter run --dart-define=APP_WEB_URL=http://localhost:13000
+flutter build apk --release
 ```
 
-`adb reverse` chuyển `localhost` trong emulator về máy tính. Nhờ vậy web và API giữ nguyên địa chỉ và CORS, không phải build lại. Bản debug cho phép HTTP thường; bản release chỉ chấp nhận HTTPS.
-
-Build APK debug để cài thử:
-
-```bash
-flutter build apk --debug --dart-define=APP_WEB_URL=http://localhost:13000
-```
-
-Bản release (ký bằng keystore riêng, trỏ tới domain HTTPS) chưa được thiết lập; các bước nằm trong [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md), mục 8.
+Thêm `--dart-define=APP_WEB_URL=https://<domain>` để app mở thẳng một máy chủ có sẵn mà không hỏi. Cách ký bản release: [mobile/README.md](mobile/README.md).
 
 ## Kiểm thử
 
@@ -109,25 +125,24 @@ web/
   src/services/      gọi API và xử lý dữ liệu cho màn hình
   src/api/           client Axios, refresh token, URL API
 mobile/
-  lib/main.dart      WebView, quyền micro, nút Back, màn hình lỗi
+  lib/main.dart      WebView, chọn ảnh, quyền micro, nút Back, màn hình lỗi
+  lib/server_screen.dart  nhập và kiểm tra địa chỉ máy chủ
   lib/link_policy.dart  quy tắc mở liên kết trong app hay ra ngoài
 docs/
   REVIEW-2026-10-17.md   báo cáo review vòng đầu
-  RELEASE-CHECKLIST.md   checklist phát hành Android / CH Play
+  RELEASE-CHECKLIST.md   checklist vận hành thật (phần CH Play tạm gác lại)
 ```
 
 ## Trạng thái hiện tại
 
-Đã chạy và kiểm thử: đăng ký và đăng nhập, phiên đăng nhập, nhật ký cảm xúc, streak, quiz, thư ẩn danh, lời nhắn hằng ngày, danh bạ khẩn cấp (gọi 111), thông báo; app Android trên emulator.
+Các chức năng cho học sinh, giáo viên, tư vấn viên, quản trị trường, tổ chức hỗ trợ và quản trị hệ thống đã làm xong và đã được thử đầu cuối trên giao diện thật.
 
-Chưa xong hoặc chưa kiểm thử:
+Cần chủ dự án cung cấp trước khi dùng thật:
 
-- **Chat AI, voice, tóm tắt cảm xúc** cần `OPENAI_API_KEY`. Logic đã được sửa và test bằng mock, nhưng chưa thử với OpenAI thật.
-- **Email** (xác thực, quên mật khẩu, báo cáo tới BQT) cần Resend và domain đã xác minh; hiện đang tắt.
-- **Trang Học tập** dùng nội dung soạn sẵn trong web; điểm bài tập chưa được lưu lên server.
-- **Trang Tin tức** mới là trang chờ.
-- **Dashboard tổ chức** có API và màn hình nhưng chưa được kiểm thử đầu cuối.
-- **APK/AAB release**: chưa có keystore và domain HTTPS.
+- **`OPENAI_API_KEY`** cho chat, giọng nói, nhận xét tuần và gợi ý xử lý thư. Phần này mới thử với dịch vụ giả lập. Thiếu key thì app báo tạm ngưng, còn mức độ của thư được đánh giá bằng quy tắc từ khóa.
+- **Resend và domain gửi thư** để có email xác thực và đặt lại mật khẩu. Khi email tắt, quản trị trường có thể đặt lại mật khẩu cho người dùng.
+- **Máy chủ có HTTPS** nếu muốn dùng ngoài mạng nội bộ hoặc dùng giọng nói.
+- **Người duyệt nội dung**: 5 bài Tin tức có sẵn do AI soạn, cần người có chuyên môn đọc lại.
 
 Chi tiết từng đợt sửa: [CHANGELOG.md](CHANGELOG.md).
 

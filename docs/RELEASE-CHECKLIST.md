@@ -2,6 +2,8 @@
 
 Ngày lập: 17/10/2026; cập nhật nền tảng: 18/10/2026; cập nhật ổn định hoá: 26/10/2026 (xem [CHANGELOG](../CHANGELOG.md)). Mục 3 đã được triển khai và kiểm thử; các mục còn lại chưa được coi là hoàn tất. Xem [chi tiết cấu hình và migration](../backend/FOUNDATION.md).
 
+> **Cập nhật 24/12/2026.** Mục tiêu hiện tại là bản APK cài trực tiếp, không đưa lên CH Play; mục 9 tạm gác lại. Phần code của các mục 4, 5, 6 và việc ký APK ở mục 8 đã xong (xem [CHANGELOG](../CHANGELOG.md)). Việc còn lại là những gì cần tài khoản hoặc hạ tầng thật: key OpenAI, email và domain, máy chủ HTTPS, backup, thử trên điện thoại thật, và người duyệt nội dung. Các ô bên dưới giữ nguyên theo lần lập ban đầu.
+
 Thứ tự: môi trường → bảo mật → dịch vụ và BQT → nội dung → triển khai staging → kiểm thử Android → Google Play.
 BQT được hiểu là ban quản trị/đầu mối tiếp nhận báo cáo của từng trường hoặc tổ chức.
 
