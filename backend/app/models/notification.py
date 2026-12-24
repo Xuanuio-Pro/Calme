@@ -19,6 +19,7 @@ class Notification(Base):
     Cac loai thong bao:
     - NEW_REPORT: Co bao cao moi
     - REPORT_STATUS: Cap nhat trang thai bao cao
+    - CHAT_RISK: Hoc sinh co dau hieu tu hai khi chat (gui giao vien quan ly)
     - DAILY_MESSAGE: Tin nhan tot lanh hang ngay
     - EMOTION_REMINDER: Nhac nho ghi nhat ky cam xuc
     
@@ -44,6 +45,9 @@ class Notification(Base):
     report_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("reports.id", ondelete="CASCADE"), nullable=True,
     )
+    # CHAT_RISK only: the student the alert names. The database has the foreign key (ON DELETE CASCADE);
+    # declaring it here too would make the `user` relationship ambiguous.
+    subject_user_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     type: Mapped[str] = mapped_column(String(50), nullable=False)
     title: Mapped[str | None] = mapped_column(String(255), nullable=True)
     content: Mapped[str | None] = mapped_column(Text, nullable=True)

@@ -108,7 +108,7 @@ class RiskDetectorService:
     # Risk type detection patterns
     SELF_HARM_PATTERNS = [
         r"tự tử", r"muốn chết", r"tự làm đau", r"cắt tay",
-        r"không muốn sống", r"kết thúc", r"giết mình",
+        r"không muốn sống", r"kết thúc", r"giết mình", r"tự sát", r"nhảy lầu",
     ]
     
     BULLYING_PATTERNS = [

@@ -59,7 +59,7 @@ const StaffDesk = ({ user, onLogout }) => {
                 <div className="w-full max-w-[720px] h-screen bg-[#F8F9FD] relative overflow-hidden">
                     {page === 'account'
                         ? <AccountSettings onBack={closePage} onLogout={onLogout} />
-                        : <Notifications onBack={closePage} onOpenReport={id => { closePage(); setTab('reports'); setOpenReport(id); }} />}
+                        : <Notifications onBack={closePage} onRead={refreshUnread} onOpenReport={id => { closePage(); setTab('reports'); setOpenReport(id); }} />}
                 </div>
             </div>
         );

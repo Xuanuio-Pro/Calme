@@ -37,6 +37,9 @@ DEFINITIONS = {d.key: d for d in (
                "Báo khi tỷ lệ ghi nhận cảm xúc 7 ngày qua thấp hơn mức này.", 40, 0, 100),
     Definition("alerts.letter_rise", "Cảnh báo: số thư trong 7 ngày",
                "Báo khi số thư 7 ngày qua đạt mức này và gấp đôi mức trung bình 4 tuần trước đó.", 3, 1, 1000),
+    Definition("alerts.chat_risk", "Báo khi học sinh có dấu hiệu tự hại lúc chat",
+               "Giáo viên quản lý nhận tên và lớp của học sinh, không có nội dung trò chuyện. "
+               "Trường chưa có giáo viên quản lý thì Admin nhận.", True),
     Definition("letters.notify_email", "Gửi email khi có thư mới",
                "Email chỉ có thông báo và liên kết đăng nhập, không có nội dung thư. Cần bật email trên máy chủ.", True),
 )}

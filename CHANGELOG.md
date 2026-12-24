@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-25: Cảnh báo khi học sinh có dấu hiệu tự hại
+
+- Khi tin nhắn chat có dấu hiệu tự hại, giáo viên quản lý nhận thông báo có tên và lớp của học sinh, **không có nội dung chat**. Trường chưa có giáo viên quản lý thì Admin nhận. Admin tắt được trong Cấu hình hệ thống. Chưa áp dụng cho trò chuyện bằng giọng nói.
+- Cổng quản trị hiện băng đỏ ở mọi trang cho tới khi cảnh báo được mở.
+- Trang Quyền riêng tư của học sinh nói rõ điều này.
+- Khi AI lỗi, quy tắc từ khóa nay xếp "tự sát" và "nhảy lầu" vào nhóm tự hại.
+- Số trên chuông giảm ngay khi mở thông báo, không phải chờ tới một phút.
+- Migration `006`.
+
 ## 2026-12-24: Cổng quản trị cho giáo viên quản lý và Admin
 
 - Dashboard cảm xúc theo trường, khối, lớp; cảnh báo xu hướng; thống kê thư theo trường; xuất Excel và CSV. Hợp đồng API: `docs/API-QUAN-TRI.md`.
