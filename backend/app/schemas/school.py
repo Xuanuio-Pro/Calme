@@ -2,6 +2,7 @@
 Schemas cho School - Dinh nghia cac Pydantic model cho API.
 """
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field
 
@@ -32,7 +33,7 @@ class SchoolUpdate(BaseModel):
     district: str | None = Field(None, max_length=100)
     phone: str | None = Field(None, max_length=50)
     email: str | None = Field(None, max_length=255)
-    status: str | None = None
+    status: Literal["ACTIVE", "INACTIVE"] | None = None
 
 
 class SchoolRead(SchoolBase):

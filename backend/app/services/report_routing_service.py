@@ -1,23 +1,21 @@
 """
 Report Routing Service - Route reports to destinations.
-Handles in-app notifications and email sending with AI analysis and attachments.
+The letter itself is read in the app only; emails just say that one is waiting.
 """
 import asyncio
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.labels import SEVERITY_LABELS
+from app.core.portal_settings import load_settings
 from app.models.notification import Notification
 from app.models.reports import Report, ReportDestination
 from app.models.role import Role
 from app.models.user import User
 from app.repositories.notification_repository import NotificationRepository
-from app.repositories.report_repository import (
-    ReportAttachmentRepository,
-    ReportDestinationRepository,
-)
+from app.repositories.report_repository import ReportDestinationRepository
 from app.services.email_service import get_email_service
 from app.services.report_ai_service import AIAnalysisResult
 
@@ -27,13 +25,11 @@ logger = logging.getLogger(__name__)
 class ReportRoutingService:
     """
     Service to route reports to their destinations.
-    Includes AI analysis and attachments in emails.
     """
 
     def __init__(self, session: AsyncSession):
         self.session = session
         self.dest_repo = ReportDestinationRepository(session)
-        self.attach_repo = ReportAttachmentRepository(session)
         self.notif_repo = NotificationRepository(session)
         self.email_service = get_email_service()
 
@@ -52,7 +48,7 @@ class ReportRoutingService:
                 elif dest.destination_type == "SUPPORT_ORG":
                     await self._route_to_support_org(report, dest)
                 elif dest.destination_type == "EMAIL":
-                    await self._route_to_email(report, dest, ai_result)
+                    await self._route_to_email(report, dest)
             except Exception:
                 logger.exception("Delivery of report %s failed", report.id)
                 await self.dest_repo.update_status(
@@ -60,6 +56,26 @@ class ReportRoutingService:
                     status="FAILED",
                     error="Delivery failed; check server/provider configuration",
                 )
+        await self._email_accounts(report)
+
+    async def _email_accounts(self, report: Report) -> None:
+        """Mail the people who just got the letter in the app. A failure does not undo that delivery."""
+        if not self.email_service.enabled or not (await load_settings(self.session))["letters.notify_email"]:
+            return
+        user_ids = [d.destination_user_id for d in report.destinations if d.destination_user_id]
+        org_ids = [d.destination_support_org_id for d in report.destinations if d.destination_support_org_id]
+        addresses = (await self.session.scalars(select(User.email).where(
+            or_(User.id.in_(user_ids), User.support_org_id.in_(org_ids)),
+            User.email.is_not(None), User.status == "ACTIVE", User.deleted_at.is_(None)))).all()
+        for address in addresses:
+            try:
+                await asyncio.to_thread(self.email_service.send_letter_notice, address, self._urgent(report))
+            except Exception:
+                logger.exception("Email notice for report %s failed", report.id)
+
+    @staticmethod
+    def _urgent(report: Report) -> bool:
+        return report.severity_level in ("HIGH", "EMERGENCY")
 
     async def _route_to_internal_user(
         self,
@@ -117,59 +133,13 @@ class ReportRoutingService:
             content="Một học sinh gửi báo cáo nhưng chưa có trường hoặc tổ chức nào tiếp nhận.") for uid in admins])
         await self.session.commit()
 
-    async def _route_to_email(
-        self,
-        report: Report,
-        dest: ReportDestination,
-        ai_result: AIAnalysisResult | None = None,
-    ) -> None:
-        """Route to external email with attachments."""
+    async def _route_to_email(self, report: Report, dest: ReportDestination) -> None:
+        """Tell the mailbox configured on the server that a letter is waiting."""
         if not dest.destination_email:
             raise ValueError("destination_email is required")
-
-        incident_type_name = report.incident_type.name if report.incident_type else "Báo cáo"
-        content_preview = report.content[:500] if report.content else ""
-
-        risk_type = ai_result.risk_type if ai_result else "OTHER"
-        receiver_guidance = ai_result.receiver_guidance if ai_result else "Vui lòng xem xét."
-
-        # Get attachments
-        email_attachments = []
-        attachments = await self.attach_repo.list_by_report(report.id)
-        for i, att in enumerate(attachments):
-            if att.file:
-                file_path = att.file.anonymized_path or att.file.storage_path
-                email_attachments.append({
-                    "path": file_path,
-                    "filename": att.file.original_filename or f"attachment_{i}",
-                    "mime_type": att.file.mime_type or "application/octet-stream",
-                    "cid": f"att_{att.file.id}",
-                })
-
-        try:
-            result = await asyncio.to_thread(self.email_service.send_report_notification,
-                to=dest.destination_email,
-                report_id=report.id,
-                incident_type=incident_type_name,
-                severity=report.severity_level,
-                risk_type=risk_type,
-                content_preview=content_preview,
-                receiver_guidance=receiver_guidance,
-                attachments=email_attachments if email_attachments else None,
-            )
-
-            if result and result.get("id"):
-                await self.dest_repo.update_status(dest.id, status="SENT")
-            else:
-                await self.dest_repo.update_status(
-                    dest.id,
-                    status="PENDING",
-                    error="Email service disabled",
-                )
-        except Exception as e:
-            await self.dest_repo.update_status(
-                dest.id,
-                status="FAILED",
-                error="Delivery failed; check server/provider configuration",
-            )
-            raise
+        result = await asyncio.to_thread(
+            self.email_service.send_letter_notice, dest.destination_email, self._urgent(report))
+        if result and result.get("id"):
+            await self.dest_repo.update_status(dest.id, status="SENT")
+        else:
+            await self.dest_repo.update_status(dest.id, status="PENDING", error="Email service disabled")

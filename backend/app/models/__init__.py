@@ -38,6 +38,7 @@ from app.models.quiz import (
 from app.models.role import Role
 from app.models.school import School
 from app.models.support_organization import SupportOrganization
+from app.models.portal import AcademicYear, AuditLog, Semester
 from app.models.system_setting import SystemSetting
 from app.models.user import StudentProfile, TeacherProfile, User
 
@@ -87,4 +88,8 @@ __all__ = [
     "QuizAttempt",
     # Mood
     "MoodEntry",
+    # Portal
+    "AcademicYear",
+    "Semester",
+    "AuditLog",
 ]

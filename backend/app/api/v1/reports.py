@@ -49,6 +49,12 @@ _incident_types_cache = None
 _incident_types_cache_time = None
 
 
+def forget_incident_types() -> None:
+    """Call after an Admin changes the list."""
+    global _incident_types_cache
+    _incident_types_cache = None
+
+
 @router.get("/incident-types")
 async def list_incident_types(
     service: ReportService = Depends(get_report_service),

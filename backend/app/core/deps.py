@@ -2,15 +2,22 @@
 from typing import Annotated
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, joinedload
 from app.core.database import get_db
 from app.core.security import decode_access_token
 from app.models.auth import AuthRefreshToken
+from app.models.school import School
 from app.models.user import User
 
 security = HTTPBearer(auto_error=False)
+
+
+def school_is_open():
+    """SQL condition on User: not in a school, or in one an Admin has not locked."""
+    return or_(User.school_id.is_(None),
+               select(School.id).where(School.id == User.school_id, School.status == "ACTIVE").exists())
 
 
 async def authenticate_token(token: str, db: AsyncSession) -> User:
@@ -25,7 +32,7 @@ async def authenticate_token(token: str, db: AsyncSession) -> User:
     # One bounded query; no ORM-user cache and no recursive eager-loading graph.
     query = (select(User).join(AuthRefreshToken, AuthRefreshToken.user_id == User.id)
              .options(raiseload("*"), joinedload(User.role))
-             .where(User.id == uid, User.status == "ACTIVE", User.deleted_at.is_(None),
+             .where(User.id == uid, User.status == "ACTIVE", User.deleted_at.is_(None), school_is_open(),
                     AuthRefreshToken.jti == sid, AuthRefreshToken.is_revoked.is_(False),
                     AuthRefreshToken.expires_at > func.now()))
     user = (await db.execute(query)).scalar_one_or_none()

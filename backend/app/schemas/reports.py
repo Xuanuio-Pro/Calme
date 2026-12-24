@@ -204,5 +204,10 @@ class ReportStatusUpdate(BaseModel):
     share_note: bool = Field(False, description="Show the note to the student who reported")
 
 
+class ReportSeverityUpdate(BaseModel):
+    severity_level: Literal["LOW", "MEDIUM", "HIGH", "EMERGENCY"]
+    note: str | None = Field(None, max_length=1000)
+
+
 class ReportAssign(BaseModel):
     user_id: int

@@ -4,9 +4,11 @@ API v1 - Router chinh bao gom tat ca cac sub-routers.
 from fastapi import APIRouter
 
 from app.api.v1.account import router as account_router
+from app.api.v1.admin import router as admin_router
 from app.api.v1.auth import router as auth_router
 from app.api.v1.chat import router as chat_router
 from app.api.v1.classes import router as classes_router
+from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.education import router as education_router
 from app.api.v1.emergency_contacts import router as emergency_contacts_router
 from app.api.v1.files import router as files_router
@@ -46,3 +48,5 @@ api_router.include_router(organization_router)
 api_router.include_router(account_router)
 api_router.include_router(manage_router)
 api_router.include_router(news_router)
+api_router.include_router(dashboard_router)
+api_router.include_router(admin_router)
