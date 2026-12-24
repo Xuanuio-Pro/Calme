@@ -1,62 +1,26 @@
 """
-Chatbot Service V2 - Optimized với AsyncOpenAI trực tiếp.
-Không dùng LangChain để giảm overhead và latency.
+Chatbot replies through the shared AsyncOpenAI client.
 
-OPTIMIZATIONS:
-1. Dùng AsyncOpenAI SDK trực tiếp (không qua LangChain)
-2. Streaming ngay lập tức từ OpenAI → User
-3. Conversation context: 5 messages gần nhất + summary của messages cũ hơn
-4. Prompt rút gọn để giảm tokens
-5. Summary được tạo async sau khi stream xong (không block user)
-6. HTTP/2 với connection pooling để giảm latency
-
-MEMORY STRATEGY:
-- Giữ 5 messages gần nhất trong context (đầy đủ)
-- Tóm tắt messages cũ hơn thành 1-2 câu (tiết kiệm tokens)
-- Summary được lưu trong DB field `conversation_summary`
+Context sent to the model: the latest messages in full plus a short summary of older ones,
+which is stored in chat_sessions.conversation_summary.
 """
+import logging
 from dataclasses import dataclass
-from typing import AsyncGenerator, Optional
+from typing import AsyncGenerator
 
-import httpx
-from openai import AsyncOpenAI
-
-from app.core.config import get_settings
-from app.services.mood_service import mood_label
+from app.core.openai_client import chat_params, get_async_openai_client, quick_chat_completion
 from app.models.chat import ChatMessage, ChatSession
-from app.services.risk_detector_service import RiskDetectionResult
+from app.services.ai_risk_detector_service import RiskDetectionResult, actions_for_risk
+from app.services.mood_service import mood_label
 
-settings = get_settings()
+logger = logging.getLogger(__name__)
 
-# Số messages gần nhất giữ đầy đủ trong context
-RECENT_MESSAGES_LIMIT = 5
-
-# Threshold để tạo summary mới (khi có nhiều hơn N messages)
-SUMMARY_THRESHOLD = 8
-
-# Shared HTTP client với HTTP/2 và connection pooling
-_http_client: httpx.AsyncClient | None = None
-
-
-def _get_http_client() -> httpx.AsyncClient:
-    """Get shared httpx client with HTTP/2 support."""
-    global _http_client
-    if _http_client is None:
-        _http_client = httpx.AsyncClient(
-            http2=True,  # HTTP/2 multiplexing
-            limits=httpx.Limits(
-                max_keepalive_connections=20,
-                max_connections=50,
-                keepalive_expiry=60.0,
-            ),
-            timeout=httpx.Timeout(
-                connect=5.0,
-                read=60.0,  # Longer for streaming
-                write=10.0,
-                pool=10.0,
-            ),
-        )
-    return _http_client
+# Messages kept verbatim in the prompt.
+RECENT_MESSAGES_LIMIT = 6
+# Fetch this many so there is something older than the recent window to summarise.
+HISTORY_LIMIT = 16
+# Start summarising once a conversation is longer than this.
+SUMMARY_THRESHOLD = 10
 
 
 @dataclass
@@ -64,45 +28,25 @@ class ChatbotResponse:
     """Response from chatbot service."""
     ai_message: str
     recommended_actions: list[str]
-    conversation_summary: Optional[str] = None
+    conversation_summary: str | None = None
 
 
-# System prompt rút gọn tối đa
-SYSTEM_PROMPT = """Bạn là Calmi - trợ lý tâm lý cho học sinh Việt Nam.
+class ChatbotUnavailableError(RuntimeError):
+    """The provider failed and there is no safe fixed answer to show instead."""
+
+
+SYSTEM_PROMPT = """Bạn là Calmi - người bạn AI lắng nghe học sinh Việt Nam.
 
 NGUYÊN TẮC:
 • Đồng cảm, không phán xét
 • Trả lời ngắn gọn 2-3 câu
-• Ngôn ngữ nhẹ nhàng, thân thiện
+• Ngôn ngữ nhẹ nhàng, thân thiện, xưng "mình", gọi học sinh là "bạn"
+• Không chẩn đoán bệnh, không kê thuốc, không hứa giữ bí mật khi bạn đang gặp nguy hiểm
 
-RỦI RO CAO: Khuyến khích tìm người lớn hỗ trợ hoặc gọi 1800-599-964."""
+KHI RỦI RO CAO: khuyên bạn tìm ngay một người lớn đáng tin, bấm nút SOS trong ứng dụng, gọi 111 (Tổng đài quốc gia bảo vệ trẻ em, miễn phí 24/7) hoặc 115/113 nếu đang nguy hiểm tức thì. Không hỏi chi tiết về cách tự làm đau."""
 
 
 class ChatbotServiceV2:
-    """
-    Optimized chatbot service using AsyncOpenAI directly.
-
-    Benefits:
-    - No LangChain overhead
-    - Direct streaming from OpenAI
-    - Faster first token latency
-    """
-
-    def __init__(self):
-        self._client: AsyncOpenAI | None = None
-
-    @property
-    def client(self) -> AsyncOpenAI:
-        """Lazy init AsyncOpenAI client với HTTP/2."""
-        if self._client is None:
-            self._client = AsyncOpenAI(
-                api_key=settings.OPENAI_API_KEY,
-                http_client=_get_http_client(),  # HTTP/2 + connection pooling
-                timeout=60.0,
-                max_retries=1,  # Giảm retry để không chậm thêm
-            )
-        return self._client
-
     def _build_messages(
         self,
         user_message: str,
@@ -111,70 +55,25 @@ class ChatbotServiceV2:
         mood_history: list[dict] | None = None,
         conversation_summary: str | None = None,
     ) -> list[dict]:
-        """Build messages array for OpenAI API."""
-        messages = []
-
-        # System message với context
-        system_content = SYSTEM_PROMPT
-
-        # Thêm mood context nếu có
+        system = SYSTEM_PROMPT
         if mood_history:
-            mood_text = self._format_mood_brief(mood_history)
-            system_content += f"\n\nCẢM XÚC GẦN ĐÂY: {mood_text}"
-
-        # Thêm risk context
+            moods = ", ".join(mood_label(entry.get("mood_value", 60)) for entry in mood_history[:3])
+            system += f"\n\nCẢM XÚC GẦN ĐÂY: {moods}"
         if risk_result.risk_level in ("HIGH", "CRITICAL"):
-            system_content += f"\n\n⚠️ CẢNH BÁO: Phát hiện {risk_result.risk_type}. Hãy thể hiện sự quan tâm và khuyến khích tìm hỗ trợ."
-
-        messages.append({"role": "system", "content": system_content})
-
-        # Thêm conversation summary nếu có (thay cho full history)
+            system += (f"\n\n⚠️ Tin nhắn có dấu hiệu {risk_result.risk_type} mức {risk_result.risk_level}. "
+                       "Hãy làm theo phần KHI RỦI RO CAO.")
         if conversation_summary:
-            messages.append({
-                "role": "system",
-                "content": f"Tóm tắt cuộc trò chuyện trước: {conversation_summary}"
-            })
-
-        # Thêm 5 messages gần nhất (đủ context, không quá nhiều tokens)
-        recent_history = history[-5:] if history else []
-        for msg in recent_history:
-            role = "user" if msg.sender_type == "USER" else "assistant"
-            messages.append({"role": role, "content": msg.content})
-
-        # User message hiện tại
+            system += f"\n\nTÓM TẮT PHẦN TRƯỚC: {conversation_summary}"
+        messages = [{"role": "system", "content": system}]
+        for msg in (history or [])[-RECENT_MESSAGES_LIMIT:]:
+            messages.append({"role": "user" if msg.sender_type == "USER" else "assistant", "content": msg.content})
         messages.append({"role": "user", "content": user_message})
-
         return messages
 
-    def _format_mood_brief(self, mood_history: list[dict]) -> str:
-        """Format mood history thành text ngắn gọn."""
-        if not mood_history:
-            return "Chưa có dữ liệu"
+    def _actions(self, risk: RiskDetectionResult) -> list[str]:
+        return risk.recommended_actions or actions_for_risk(risk.risk_level, risk.risk_type)
 
-        # Chỉ lấy 3 ngày gần nhất
-        recent = mood_history[:3]
-        parts = []
-        for entry in recent:
-            value = entry.get("mood_value", 60)
-            label = mood_label(value)
-            parts.append(label)
-
-        return ", ".join(parts)
-
-    def _get_recommended_actions(self, risk_level: str, risk_type: str) -> list[str]:
-        """Determine recommended actions based on risk."""
-        if risk_level == "CRITICAL":
-            return ["OPEN_SOS_MODULE", "OPEN_REPORT_MODULE"]
-        elif risk_level == "HIGH":
-            return ["OPEN_SOS_MODULE", "OPEN_REPORT_MODULE"]
-        elif risk_level == "MEDIUM":
-            if risk_type == "BULLYING":
-                return ["OPEN_REPORT_MODULE", "OPEN_EXERCISES"]
-            return ["OPEN_EXERCISES", "OPEN_EMOTION_DIARY"]
-        else:
-            return ["OPEN_EXERCISES", "OPEN_EMOTION_DIARY"]
-
-    async def generate_reply_stream(
+    async def stream_reply(
         self,
         session: ChatSession,
         user_message: str,
@@ -182,70 +81,38 @@ class ChatbotServiceV2:
         risk_result: RiskDetectionResult,
         mood_history: list[dict] | None = None,
     ) -> AsyncGenerator[dict, None]:
-        """
-        Stream AI response trực tiếp từ OpenAI.
-
-        Yields:
-            dict with 'type' ('token', 'done', 'error') and 'content'
-        """
-        # Build messages
-        messages = self._build_messages(
-            user_message=user_message,
-            history=history,
-            risk_result=risk_result,
-            mood_history=mood_history,
-            conversation_summary=session.conversation_summary,
-        )
-
-        full_response = ""
-
+        """Yield {"type": "token"} chunks, then one {"type": "done"} with the full text."""
+        text = ""
         try:
-            # Stream trực tiếp từ OpenAI
-            stream = await self.client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
-                messages=messages,
-                max_tokens=300,  # Giới hạn response ngắn
-                temperature=0.7,
+            stream = await get_async_openai_client().chat.completions.create(
+                messages=self._build_messages(user_message, history, risk_result, mood_history,
+                                              session.conversation_summary),
                 stream=True,
+                **chat_params(400, 0.7),
             )
-
             async for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta.content:
-                    token = chunk.choices[0].delta.content
-                    full_response += token
-                    yield {"type": "token", "content": token}
-
-            # Done - dùng actions từ AI risk detector
-            actions = (
-                risk_result.recommended_actions
-                if hasattr(risk_result, 'recommended_actions') and risk_result.recommended_actions
-                else self._get_recommended_actions(risk_result.risk_level, risk_result.risk_type)
-            )
-
-            yield {
-                "type": "done",
-                "content": {
-                    "full_text": full_response.strip(),
-                    "actions": actions,
-                    "summary": None,  # Có thể tạo summary sau nếu cần
-                }
-            }
-
-        except Exception as e:
-            print(f"[CHATBOT V2 ERROR] {e}")
-            import traceback
-            traceback.print_exc()
-
-            fallback = self._get_fallback_response(risk_result.risk_level)
-            yield {"type": "token", "content": fallback}
-            yield {
-                "type": "done",
-                "content": {
-                    "full_text": fallback,
-                    "actions": [],
-                    "summary": None,
-                }
-            }
+                    text += chunk.choices[0].delta.content
+                    yield {"type": "token", "content": chunk.choices[0].delta.content}
+            if not text.strip():
+                raise RuntimeError("Empty completion")
+        except Exception as exc:
+            logger.exception("Chat completion failed")
+            if text.strip():
+                pass  # keep what the student has already read
+            else:
+                text = self._safety_reply(risk_result.risk_level)
+                if text is None:
+                    raise ChatbotUnavailableError("Chat completion failed") from exc
+                yield {"type": "token", "content": text}
+        yield {
+            "type": "done",
+            "content": {
+                "full_text": text.strip(),
+                "actions": self._actions(risk_result),
+                "summary": await self.summarize(history, session.conversation_summary),
+            },
+        }
 
     async def generate_reply(
         self,
@@ -255,227 +122,47 @@ class ChatbotServiceV2:
         risk_result: RiskDetectionResult,
         mood_history: list[dict] | None = None,
     ) -> ChatbotResponse:
-        """Non-streaming version (for backwards compatibility)."""
-        messages = self._build_messages(
-            user_message=user_message,
-            history=history,
-            risk_result=risk_result,
-            mood_history=mood_history,
-            conversation_summary=session.conversation_summary,
-        )
+        """Whole answer at once."""
+        done = None
+        async for chunk in self.stream_reply(session, user_message, history, risk_result, mood_history):
+            if chunk["type"] == "done":
+                done = chunk["content"]
+        return ChatbotResponse(done["full_text"], done["actions"], done["summary"])
 
-        try:
-            response = await self.client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
-                messages=messages,
-                max_tokens=300,
-                temperature=0.7,
-            )
-
-            ai_message = response.choices[0].message.content or ""
-            actions = (
-                risk_result.recommended_actions
-                if hasattr(risk_result, 'recommended_actions') and risk_result.recommended_actions
-                else self._get_recommended_actions(risk_result.risk_level, risk_result.risk_type)
-            )
-
-            return ChatbotResponse(
-                ai_message=ai_message.strip(),
-                recommended_actions=actions,
-                conversation_summary=None,
-            )
-
-        except Exception as e:
-            print(f"[CHATBOT V2 ERROR] {e}")
-            return ChatbotResponse(
-                ai_message=self._get_fallback_response(risk_result.risk_level),
-                recommended_actions=[],
-                conversation_summary=None,
-            )
-
-    def _get_fallback_response(self, risk_level: str) -> str:
-        """Fallback response khi API lỗi."""
+    @staticmethod
+    def _safety_reply(risk_level: str) -> str | None:
+        """Only a student at risk gets a fixed text; otherwise the app says the chat is down."""
         if risk_level in ("CRITICAL", "HIGH"):
-            return (
-                "Mình rất lo lắng cho em. Em không đơn độc. "
-                "Hãy gọi đường dây hỗ trợ 1800-599-964 (miễn phí) "
-                "hoặc nói chuyện với người lớn mà em tin tưởng."
-            )
-        return (
-            "Mình ở đây để lắng nghe em. "
-            "Em có thể chia sẻ thêm không?"
-        )
+            return ("Mình rất lo cho bạn, và bạn không phải chịu đựng một mình. "
+                    "Hãy gọi 111 (miễn phí, 24/7) hoặc nói ngay với một người lớn bạn tin tưởng. "
+                    "Nếu đang nguy hiểm, hãy gọi 113 hoặc 115.")
+        return None
 
-    async def generate_conversation_summary(
-        self,
-        history: list[ChatMessage],
-        existing_summary: str | None = None,
-    ) -> str | None:
-        """
-        Tạo summary của cuộc hội thoại (chạy async, không block streaming).
-
-        Chỉ tạo summary khi:
-        - Có nhiều hơn SUMMARY_THRESHOLD messages
-        - Hoặc cần cập nhật summary cũ
-
-        Returns:
-            New summary string hoặc None nếu không cần tạo
-        """
-        if len(history) < SUMMARY_THRESHOLD:
-            return existing_summary  # Chưa cần summary
-
-        # Lấy messages cần tóm tắt (bỏ 5 messages gần nhất - đã có trong context)
-        messages_to_summarize = history[:-RECENT_MESSAGES_LIMIT]
-
-        if not messages_to_summarize:
-            return existing_summary
-
-        # Build conversation text
-        conv_parts = []
-        for msg in messages_to_summarize[-10:]:  # Chỉ lấy 10 messages gần nhất để tóm tắt
-            role = "Học sinh" if msg.sender_type == "USER" else "Calmi"
-            conv_parts.append(f"{role}: {msg.content}")
-
-        conversation_text = "\n".join(conv_parts)
-
-        # Thêm existing summary nếu có
-        context = ""
-        if existing_summary:
-            context = f"Tóm tắt trước đó: {existing_summary}\n\n"
-
+    async def summarize(self, history: list[ChatMessage], existing: str | None = None) -> str | None:
+        """Summary of everything older than the recent window, or the existing one."""
+        if len(history or []) <= SUMMARY_THRESHOLD:
+            return existing
+        older = history[:-RECENT_MESSAGES_LIMIT]
+        text = "\n".join(f"{'Học sinh' if m.sender_type == 'USER' else 'Calmi'}: {m.content}" for m in older)
+        previous = f"Tóm tắt trước đó: {existing}\n\n" if existing else ""
         try:
-            response = await self.client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
+            summary = await quick_chat_completion(
                 messages=[
-                    {
-                        "role": "system",
-                        "content": "Tóm tắt cuộc trò chuyện sau thành 1-2 câu ngắn gọn. Giữ lại thông tin quan trọng về cảm xúc và vấn đề của học sinh."
-                    },
-                    {
-                        "role": "user",
-                        "content": f"{context}Cuộc trò chuyện:\n{conversation_text}"
-                    }
+                    {"role": "system", "content": "Tóm tắt cuộc trò chuyện sau thành 1-2 câu ngắn gọn. "
+                                                  "Giữ lại cảm xúc và vấn đề chính của học sinh."},
+                    {"role": "user", "content": f"{previous}Cuộc trò chuyện:\n{text}"},
                 ],
-                max_tokens=100,
-                temperature=0.5,
+                max_tokens=150,
+                temperature=0.3,
             )
-
-            return response.choices[0].message.content.strip()
-
-        except Exception as e:
-            print(f"[SUMMARY ERROR] {e}")
-            return existing_summary
-
-    async def generate_reply_stream_with_memory(
-        self,
-        session: ChatSession,
-        user_message: str,
-        history: list[ChatMessage],
-        risk_result: RiskDetectionResult,
-        mood_history: list[dict] | None = None,
-    ) -> AsyncGenerator[dict, None]:
-        """
-        Stream AI response VÀ cập nhật conversation summary.
-
-        Flow:
-        1. Stream response ngay lập tức
-        2. Sau khi stream xong, tạo summary mới (async, không block)
-        3. Trả về summary trong 'done' event
-
-        Yields:
-            dict with 'type' ('token', 'done', 'error') and 'content'
-        """
-        import time
-        start_time = time.time()
-
-        # Build messages với summary cũ
-        messages = self._build_messages(
-            user_message=user_message,
-            history=history,
-            risk_result=risk_result,
-            mood_history=mood_history,
-            conversation_summary=session.conversation_summary,
-        )
-
-        full_response = ""
-        first_token_time = None
-
-        try:
-            # Stream trực tiếp từ OpenAI
-            stream = await self.client.chat.completions.create(
-                model=settings.OPENAI_MODEL,
-                messages=messages,
-                max_tokens=300,
-                temperature=0.7,
-                stream=True,
-            )
-
-            print(f"[STREAM] OpenAI stream created in {time.time() - start_time:.2f}s")
-
-            token_count = 0
-            async for chunk in stream:
-                if chunk.choices and chunk.choices[0].delta.content:
-                    token = chunk.choices[0].delta.content
-                    full_response += token
-                    token_count += 1
-
-                    if first_token_time is None:
-                        first_token_time = time.time()
-                        print(f"[STREAM] First token received in {first_token_time - start_time:.2f}s")
-
-                    # Yield NGAY LẬP TỨC mỗi token
-                    yield {"type": "token", "content": token}
-
-            print(f"[STREAM] Total {token_count} tokens in {time.time() - start_time:.2f}s")
-
-            # Tạo summary mới nếu cần (không block - chạy nhanh)
-            new_summary = None
-            if len(history) >= SUMMARY_THRESHOLD:
-                new_summary = await self.generate_conversation_summary(
-                    history=history,
-                    existing_summary=session.conversation_summary,
-                )
-
-            # Done - dùng actions từ AI risk detector
-            actions = (
-                risk_result.recommended_actions
-                if hasattr(risk_result, 'recommended_actions') and risk_result.recommended_actions
-                else self._get_recommended_actions(risk_result.risk_level, risk_result.risk_type)
-            )
-
-            yield {
-                "type": "done",
-                "content": {
-                    "full_text": full_response.strip(),
-                    "actions": actions,
-                    "summary": new_summary,  # Để lưu vào DB
-                }
-            }
-
-        except Exception as e:
-            print(f"[CHATBOT V2 ERROR] {e}")
-            import traceback
-            traceback.print_exc()
-
-            fallback = self._get_fallback_response(risk_result.risk_level)
-            yield {"type": "token", "content": fallback}
-            yield {
-                "type": "done",
-                "content": {
-                    "full_text": fallback,
-                    "actions": [],
-                    "summary": None,
-                }
-            }
+            return summary.strip() or existing
+        except Exception:
+            logger.exception("Conversation summary failed")
+            return existing
 
 
-# Singleton instance
-_chatbot_service_v2: ChatbotServiceV2 | None = None
+_chatbot_service_v2 = ChatbotServiceV2()
 
 
 def get_chatbot_service_v2() -> ChatbotServiceV2:
-    """Get singleton chatbot service V2 instance."""
-    global _chatbot_service_v2
-    if _chatbot_service_v2 is None:
-        _chatbot_service_v2 = ChatbotServiceV2()
     return _chatbot_service_v2

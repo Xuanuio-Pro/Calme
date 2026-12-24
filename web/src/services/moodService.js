@@ -13,6 +13,9 @@ export const moodOptions = [
     { value: 20, label: 'Tức giận', emoji: 'angry', Icon: MoodAngry, color: '#FF6B6B' },  // Red
 ];
 
+const PICTURES = { excellent: 'e9', happy: 'e2', normal: 'e8', sad: 'e5', angry: 'e7' };
+export const moodImage = option => `/assets/${PICTURES[option?.emoji] || 'e8'}.png`;
+
 export const getMoodHistory = async () => {
     const response = await moodsAPI.getMyMoods();
     // Backend returns: { status_code, success, data: [...], total, message }

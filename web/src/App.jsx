@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import Home from './pages/Home';
 import CalmiChat from './pages/CalmiChat';
@@ -15,7 +15,8 @@ import AccountRecovery from './pages/AccountRecovery';
 import { authAPI } from './api/auth';
 import VoiceChat from './pages/VoiceChat';
 import QuizMap from './pages/QuizMap';
-import OrgDashboard from './pages/OrgDashboard';
+import Privacy from './pages/Privacy';
+import StaffApp, { isStaff } from './pages/staff/StaffApp';
 import News from './pages/News';
 import BottomNav from './components/BottomNav';
 import AnimatedPage from './components/AnimatedPage';
@@ -26,65 +27,71 @@ import { MoodProvider } from './contexts/MoodContext.jsx';
 if (import.meta.env.DEV) {
     import('./utils/apiMonitor').then(({ apiMonitor }) => apiMonitor.enable());
 }
-import { isAuthenticated, getCurrentUser } from './api';
+import { isAuthenticated, getCurrentUser, setCurrentUser } from './api';
+import { runBackHandler } from './utils/backStack';
 
 function App() {
     const [recovery, setRecovery] = useState(() => {
         const params = new URLSearchParams(window.location.hash.slice(1));
         return ['reset', 'verify'].includes(params.get('auth')) ? { mode: params.get('auth'), token: params.get('token') || '' } : null;
     });
-    const [viewStack, setViewStack] = useState(['home']);
+    const [viewStack, setViewStack] = useState([{ view: 'home' }]);
+    // The Android back button can be pressed again before React has rendered the last press.
+    const stack = useRef(viewStack);
+    const show = next => { stack.current = next; setViewStack(next); };
     const [user, setUser] = useState(null);
     const [authView, setAuthView] = useState('login'); // 'login' or 'register'
     const [isCheckingAuth, setIsCheckingAuth] = useState(true);
-    const currentView = viewStack[viewStack.length - 1];
+    const { view: currentView, params } = viewStack[viewStack.length - 1];
 
     useEffect(() => {
         let active = true;
-        const ended = () => { setUser(null); setViewStack(['home']); };
+        const ended = () => { setUser(null); show([{ view: 'home' }]); };
+        const changed = () => setUser(prev => (prev ? getCurrentUser() : prev));
         window.addEventListener('calmi:session-ended', ended);
+        window.addEventListener('calmi:user-changed', changed);
         async function checkAuth() {
             try {
                 if (isAuthenticated()) {
                     const response = await authAPI.getMe();
-                    if (active) setUser(response.data);
+                    if (active) { setCurrentUser(response.data); setUser(response.data); }
                 }
             } catch { if (active) setUser(null); }
             finally { if (active) setIsCheckingAuth(false); }
         }
         checkAuth();
-        return () => { active = false; window.removeEventListener('calmi:session-ended', ended); };
+        return () => { active = false; window.removeEventListener('calmi:session-ended', ended); window.removeEventListener('calmi:user-changed', changed); };
     }, []);
 
-    const navigate = (view) => {
-        if (view === currentView) return;
-        setViewStack(prev => [...prev, view]);
+    const navigate = (view, params = {}) => {
+        if (view === stack.current[stack.current.length - 1].view) return;
+        show([...stack.current, { view, params }]);
     };
 
     const goBack = () => {
-        if (viewStack.length > 1) {
-            setViewStack(prev => prev.slice(0, -1));
-        }
+        if (stack.current.length <= 1) return false;
+        show(stack.current.slice(0, -1));
+        return true;
     };
 
     // Android back button bridge for the Flutter WebView: returns true when the web handled it,
     // false when the app should exit.
     useEffect(() => {
         window.calmiGoBack = () => {
+            if (runBackHandler()) return true;
             if (recovery) { setRecovery(null); setAuthView('login'); return true; }
             if (!user) {
                 if (authView !== 'login') { setAuthView('login'); return true; }
                 return false;
             }
-            if (viewStack.length > 1) { setViewStack(prev => prev.slice(0, -1)); return true; }
-            return false;
+            return goBack();
         };
         return () => { delete window.calmiGoBack; };
-    }, [recovery, user, authView, viewStack.length]);
+    }, [recovery, user, authView]);
 
     const handleLoginSuccess = (userData) => {
         setUser(userData);
-        setViewStack(['home']);
+        show([{ view: 'home' }]);
     };
 
     const handleLogout = async () => {
@@ -149,14 +156,9 @@ function App() {
         );
     }
 
-    // Check if user is organization role - show organization dashboard
-    // Backend returns role as string in user.role (not user.role.code)
-    const isOrganization = user?.role === 'ORGANIZATION';
-    if (isOrganization) {
-        return <OrgDashboard user={user} onLogout={handleLogout} />;
-    }
+    if (isStaff(user.role)) return <StaffApp user={user} onLogout={handleLogout} />;
 
-    // Logged in as student/teacher - show main app
+    // Students
     return (
         <div className="min-h-screen bg-[#eef1f6] flex justify-center text-[#363853] font-sans">
             <div className="w-full max-w-[430px] bg-[#F8F9FD] h-screen flex flex-col relative shadow-xl overflow-hidden">
@@ -176,7 +178,7 @@ function App() {
                                 )}
                                 {currentView === 'anonymous-letter' && (
                                     <AnimatedPage key="letter">
-                                        <AnonymousLetter onBack={goBack} />
+                                        <AnonymousLetter onBack={goBack} reportId={params?.reportId} />
                                     </AnimatedPage>
                                 )}
                                 {currentView === 'education' && (
@@ -196,7 +198,7 @@ function App() {
                                 )}
                                 {currentView === 'account-settings' && (
                                     <AnimatedPage key="account">
-                                        <AccountSettings onBack={goBack} onLogout={handleLogout} />
+                                        <AccountSettings onBack={goBack} onLogout={handleLogout} onPrivacy={() => navigate('privacy')} />
                                     </AnimatedPage>
                                 )}
                                 {currentView === 'mood-detail' && (
@@ -206,7 +208,7 @@ function App() {
                                 )}
                                 {currentView === 'notifications' && (
                                     <AnimatedPage key="notifications">
-                                        <Notifications onBack={goBack} />
+                                        <Notifications onBack={goBack} onOpenReport={reportId => navigate('anonymous-letter', { reportId })} />
                                     </AnimatedPage>
                                 )}
                                 {currentView === 'voice-chat' && (
@@ -217,6 +219,11 @@ function App() {
                                 {currentView === 'quiz-map' && (
                                     <AnimatedPage key="quiz-map">
                                         <QuizMap onBack={goBack} />
+                                    </AnimatedPage>
+                                )}
+                                {currentView === 'privacy' && (
+                                    <AnimatedPage key="privacy">
+                                        <Privacy onBack={goBack} />
                                     </AnimatedPage>
                                 )}
                                 {currentView === 'news' && (

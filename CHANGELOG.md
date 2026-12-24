@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-12-24: Hoàn thiện chức năng và APK 2.0.0
+
+### Chức năng mới
+- **Khu vực cho nhà trường và tổ chức**: nhận thư, lọc, giao người xử lý, đổi trạng thái, trả lời học sinh hoặc ghi chú nội bộ. Quản trị trường quản lý tài khoản, lớp và mã trường; quản trị hệ thống quản lý trường, tổ chức và thấy những thư chưa có nơi nhận.
+- **Thư của học sinh**: chọn nơi nhận, đính kèm ảnh, theo dõi trạng thái và phản hồi. Thư không có người nhận được chuyển tới quản trị hệ thống.
+- **Mã trường**: học sinh vào trường khi đăng ký hoặc trong mục Tài khoản.
+- **Tin tức**: đọc, tìm, lọc theo chủ đề; người có quyền viết nháp, đăng và gỡ bài.
+- **Tài khoản và quyền riêng tư**: sửa hồ sơ, xem và xóa dữ liệu, xóa tài khoản.
+- **Trò chuyện**: lịch sử lưu trên server, mở lại hoặc bắt đầu cuộc mới.
+- **Học tập**: điểm và tiến độ đọc sách lưu trên server; đọc tiếp từ trang đang dở; gợi ý theo cảm xúc trong tuần.
+
+### Thay đổi quan trọng
+- Model OpenAI cũ đã hoặc sắp ngừng: chuyển sang `gpt-6-luna`, `gpt-realtime-2.1-mini`, `gpt-transcribe`, và dùng Realtime API bản chính thức.
+- AI lỗi khi phân loại nguy cơ thì dùng quy tắc từ khóa, không mặc định là an toàn. Thư về tự hại hoặc xâm hại không bao giờ dưới mức "Cao".
+- Giới hạn số lần gọi cho đăng nhập, email, chat, voice và gửi thư. API chạy một worker vì cache và bộ đếm nằm trong bộ nhớ.
+- Web chuyển tiếp `/api`, nên trình duyệt và app chỉ cần một địa chỉ.
+- Bỏ LangChain và python-jose; nâng Vite, Axios, PostCSS. `npm audit` không còn cảnh báo.
+- Migration `004`. Các workflow test nằm ở `.github/workflows/`; workflow deploy cũ trong `backend/` và `web/` không còn tự chạy.
+
+### Mobile
+- Nhập, kiểm tra và đổi địa chỉ máy chủ ngay trong app. HTTP chỉ được dùng trong mạng nội bộ.
+- Chọn ảnh đính kèm bằng trình chọn ảnh của Android, tự thu nhỏ ảnh lớn.
+- Bản release ký bằng khóa riêng, để ngoài repo.
+
 ## 2026-10-26: Ổn định hoá chức năng và app Android
 
 ### Backend

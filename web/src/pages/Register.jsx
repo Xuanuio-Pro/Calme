@@ -9,6 +9,7 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
         email: '',
         password: '',
         confirmPassword: '',
+        inviteCode: '',
     });
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState('');
@@ -48,7 +49,8 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
                 email: formData.email,
                 password: formData.password,
                 full_name: formData.fullName,
-                // phone and school_id are optional, backend will set role to STUDENT automatically
+                // Without a code the student can still join a school later, from the account page.
+                ...(formData.inviteCode.trim() && { invite_code: formData.inviteCode.trim() }),
             });
 
             setVerificationRequired(response.data.email_verification_required);
@@ -66,12 +68,12 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[#D6F1FF] to-[#EBE9FF] flex flex-col items-center justify-center p-6">
+        <div className="h-full overflow-y-auto bg-gradient-to-b from-[#D6F1FF] to-[#EBE9FF] p-6 flex">
             <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.5 }}
-                className="w-full max-w-[380px]"
+                className="w-full max-w-[380px] m-auto"
             >
                 {/* Logo Section */}
                 <div className="flex flex-col items-center mb-8">
@@ -173,6 +175,23 @@ const Register = ({ onRegisterSuccess, onNavigateLogin }) => {
                                             className="w-full bg-[#F8F9FD] border-2 border-[#EBE9FF] rounded-xl px-4 py-3 text-[#363853] placeholder:text-gray-400 focus:border-[#8FBFFF] focus:outline-none transition-colors text-sm"
                                         />
                                     </div>
+                                </div>
+
+                                <div>
+                                    <label htmlFor="invite-code" className="text-[#363853] text-xs font-bold mb-1 block">
+                                        Mã trường (không bắt buộc)
+                                    </label>
+                                    <input
+                                        id="invite-code"
+                                        type="text"
+                                        value={formData.inviteCode}
+                                        onChange={(e) => handleChange('inviteCode', e.target.value)}
+                                        placeholder="Xin mã từ thầy cô"
+                                        autoCapitalize="characters"
+                                        autoComplete="off"
+                                        maxLength={32}
+                                        className="w-full bg-[#F8F9FD] border-2 border-[#EBE9FF] rounded-xl px-4 py-3 text-[#363853] placeholder:text-gray-400 focus:border-[#8FBFFF] focus:outline-none transition-colors text-sm"
+                                    />
                                 </div>
 
                                 <button

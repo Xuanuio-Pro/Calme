@@ -1,7 +1,7 @@
 /**
  * Quiz API - Candy Crush style quiz endpoints.
  */
-import apiClient from './client';
+import apiClient from './client.js';
 
 export const quizAPI = {
     /**

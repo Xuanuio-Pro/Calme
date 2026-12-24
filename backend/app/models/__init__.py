@@ -19,6 +19,7 @@ from app.models.education import (
 from app.models.mood import MoodEntry
 from app.models.emergency_contact import EmergencyContact
 from app.models.file import File
+from app.models.news import NewsArticle
 from app.models.notification import Notification
 from app.models.reports import (
     IncidentType,
@@ -55,6 +56,7 @@ __all__ = [
     "SupportOrganization",
     "EmergencyContact",
     "File",
+    "NewsArticle",
     "Notification",
     "SystemSetting",
     # Auth

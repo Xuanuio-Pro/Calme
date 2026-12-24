@@ -6,7 +6,6 @@ from typing import Annotated
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     Form,
@@ -18,7 +17,8 @@ from fastapi import (
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
-from app.core.deps import get_current_user, require_roles
+from app.core.deps import require_roles
+from app.core.rate_limit import limiter
 from app.models.user import User
 from app.schemas.common import api_error, api_list_response, api_response
 from app.schemas.reports import (
@@ -27,6 +27,7 @@ from app.schemas.reports import (
     ReportCreateResponse,
     ReportStudentDetail,
     ReportStudentRead,
+    StudentHistoryItem,
 )
 from app.services.report_service import (
     ReportNotFoundError,
@@ -91,14 +92,14 @@ async def create_report(
     location_lat: Annotated[float | None, Form()] = None,
     location_lng: Annotated[float | None, Form()] = None,
     destinations_json: Annotated[str | None, Form()] = None,
+    include_school: Annotated[bool, Form()] = False,
     is_anonymous: Annotated[bool, Form()] = True,
     files: list[UploadFile] = File(default=[]),
     current_user: User = Depends(require_roles("STUDENT")),
     service: ReportService = Depends(get_report_service),
-    background_tasks: BackgroundTasks = None,
 ):
     """
-    Submit a new anonymous report.
+    Submit a new report, anonymous unless the student decides otherwise.
 
     Requires STUDENT role.
 
@@ -108,17 +109,17 @@ async def create_report(
 
     Returns AI guidance for the student.
     """
-    # Parse destinations JSON
+    limiter.hit(f"report:{current_user.id}", 10, 3600)
     destinations = []
     if destinations_json:
         try:
             destinations_data = json.loads(destinations_json)
             from app.schemas.reports import DestinationInput
             destinations = [DestinationInput(**d) for d in destinations_data]
-        except (json.JSONDecodeError, ValueError, TypeError) as e:
+        except (json.JSONDecodeError, ValueError, TypeError):
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=api_error(f"Destinations JSON khong hop le: {e}", 400),
+                detail=api_error("Danh sách người nhận không hợp lệ", 400),
             )
 
     # Build report data
@@ -132,18 +133,18 @@ async def create_report(
             location_lat=location_lat,
             location_lng=location_lng,
             destinations=destinations,
+            include_school=include_school,
             is_anonymous=is_anonymous,
         )
 
     except ValidationError:
-        raise HTTPException(422, "Du lieu bao cao khong hop le")
+        raise HTTPException(422, "Dữ liệu báo cáo không hợp lệ")
 
     try:
         report, ai_guidance = await service.create_report(
             data=report_data,
             student=current_user,
             files=files if files else None,
-            background_tasks=background_tasks,  # Pass for email routing
         )
 
         statuses = [destination.status for destination in report.destinations]
@@ -156,7 +157,7 @@ async def create_report(
                 severity_level=report.severity_level,
                 ai_guidance=ai_guidance,  # AI guidance returned immediately
             ).model_dump(),
-            message="Bao cao da duoc gui thanh cong",
+            message="Báo cáo đã được gửi",
             status_code=201,
         )
 
@@ -174,13 +175,26 @@ async def list_my_reports(
     current_user: User = Depends(require_roles("STUDENT")),
     service: ReportService = Depends(get_report_service),
 ):
-    """List reports submitted by current student. (Cached 2 min)"""
+    """List reports submitted by current student, each with the newest shared reply."""
     reports = await service.list_student_reports(current_user, skip, limit)
-    response = api_list_response(
-        data=[ReportStudentRead.model_validate(r) for r in reports],
-        message="Lay danh sach bao cao thanh cong",
-    )
-    return response
+    history = await service.shared_history([r.id for r in reports])
+    items = []
+    for report in reports:
+        item = ReportStudentRead.model_validate(report)
+        reply = next((h for h in reversed(history[report.id]) if h["note"]), None)
+        if reply:
+            item.latest_reply, item.latest_reply_at = reply["note"], reply["changed_at"]
+        items.append(item)
+    return api_list_response(data=items)
+
+
+@router.get("/recipients")
+async def list_recipients(
+    current_user: User = Depends(require_roles("STUDENT")),
+    service: ReportService = Depends(get_report_service),
+):
+    """Who the student can send a report to: their school, its staff and support organisations."""
+    return api_response(data=await service.list_recipients(current_user))
 
 
 @router.get("/{report_id}")
@@ -196,10 +210,10 @@ async def get_my_report(
     """
     try:
         report = await service.get_student_report(report_id, current_user)
-        return api_response(
-            data=ReportStudentDetail.model_validate(report),
-            message="Lay chi tiet bao cao thanh cong",
-        )
+        detail = ReportStudentDetail.model_validate(report)
+        detail.recipients = [d["name"] for d in await service.destination_labels(report)]
+        detail.history = [StudentHistoryItem(**h) for h in (await service.shared_history([report_id]))[report_id]]
+        return api_response(data=detail)
 
     except ReportNotFoundError as e:
         raise HTTPException(

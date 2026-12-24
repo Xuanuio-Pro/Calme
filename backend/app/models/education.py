@@ -33,6 +33,8 @@ class EducationContent(Base, TimestampMixin):
     
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     content_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    # Stable name of built-in content the app knows how to display.
+    slug: Mapped[str | None] = mapped_column(String(100), unique=True, nullable=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     topic: Mapped[str] = mapped_column(String(50), nullable=False)
@@ -66,6 +68,7 @@ class ExerciseQuestion(Base):
     question_text: Mapped[str] = mapped_column(Text, nullable=False)
     options: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     correct_answer: Mapped[str] = mapped_column(String(255), nullable=False)
+    explanation: Mapped[str | None] = mapped_column(Text, nullable=True)
     order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[datetime] = mapped_column(nullable=False, default=datetime.utcnow)
     

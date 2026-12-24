@@ -47,7 +47,7 @@ class ClassService:
             data.school_id, data.name
         )
         if existing:
-            raise ValueError(f"Lop '{data.name}' da ton tai trong truong")
+            raise ValueError(f"Lớp '{data.name}' đã có trong trường")
         
         # Kiem tra giao vien chu nhiem neu co
         if data.homeroom_teacher_id:
@@ -61,6 +61,11 @@ class ClassService:
         if not existing:
             return None
         
+        if data.name and data.name != existing.name:
+            same_name = await self.class_repo.get_by_school_and_name(existing.school_id, data.name)
+            if same_name:
+                raise ValueError(f"Lớp '{data.name}' đã có trong trường")
+
         # Kiem tra giao vien chu nhiem moi
         if data.homeroom_teacher_id:
             await self._validate_teacher(data.homeroom_teacher_id, existing.school_id)
@@ -89,7 +94,7 @@ class ClassService:
         """
         class_obj = await self.class_repo.get_by_id(class_id)
         if not class_obj:
-            raise ValueError("Lop khong ton tai")
+            raise ValueError("Lớp không tồn tại")
         
         await self._validate_teacher(teacher_id, class_obj.school_id)
         
@@ -106,14 +111,14 @@ class ClassService:
         """
         teacher = await self.user_repo.get_by_id_with_profiles(teacher_id)
         if not teacher:
-            raise ValueError("Giao vien khong ton tai")
+            raise ValueError("Giáo viên không tồn tại")
         
         if teacher.school_id != school_id:
-            raise ValueError("Giao vien khong thuoc truong nay")
+            raise ValueError("Giáo viên không thuộc trường này")
         
         role = await self.role_repo.get_by_id(teacher.role_id)
         if not role or role.code not in ("TEACHER", "COUNSELOR"):
-            raise ValueError("Nguoi dung khong phai giao vien")
+            raise ValueError("Người dùng không phải giáo viên")
     
     async def delete_class(self, class_id: int) -> bool:
         """Xoa lop."""

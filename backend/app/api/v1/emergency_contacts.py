@@ -97,14 +97,14 @@ async def get_contact(
     """Lay thong tin chi tiet lien he khan cap."""
     target = await service.get_contact(contact_id)
     if not target:
-        raise HTTPException(404, "Lien he khong ton tai")
+        raise HTTPException(404, "Liên hệ không tồn tại")
     if target.school_id is not None:
         require_school(actor, target.school_id)
     contact = await service.get_contact(contact_id)
     if not contact:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Lien he khong ton tai", 404),
+            detail=api_error("Liên hệ không tồn tại", 404),
         )
     return api_response(
         data=EmergencyContactRead.model_validate(contact),
@@ -140,7 +140,7 @@ async def update_contact(
     require_admin(actor)
     target = await service.get_contact(contact_id)
     if not target:
-        raise HTTPException(404, "Lien he khong ton tai")
+        raise HTTPException(404, "Liên hệ không tồn tại")
     require_school(actor, target.school_id)
     if "school_id" in data.model_fields_set:
         require_school(actor, data.school_id)
@@ -148,7 +148,7 @@ async def update_contact(
     if not contact:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Lien he khong ton tai", 404),
+            detail=api_error("Liên hệ không tồn tại", 404),
         )
     return api_response(
         data=EmergencyContactRead.model_validate(contact),
@@ -166,12 +166,12 @@ async def delete_contact(
     require_admin(actor)
     target = await service.get_contact(contact_id)
     if not target:
-        raise HTTPException(404, "Lien he khong ton tai")
+        raise HTTPException(404, "Liên hệ không tồn tại")
     require_school(actor, target.school_id)
     success = await service.delete_contact(contact_id)
     if not success:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail=api_error("Lien he khong ton tai", 404),
+            detail=api_error("Liên hệ không tồn tại", 404),
         )
     return api_response(data=None, message="Xoa lien he thanh cong")

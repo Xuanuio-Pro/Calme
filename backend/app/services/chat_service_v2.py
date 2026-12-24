@@ -1,21 +1,12 @@
 """
-Chat Service V2 - Optimized for low latency.
-
-OPTIMIZATIONS:
-1. Dùng Rule-based Risk Detection (regex) thay vì AI (tiết kiệm 2-5s)
-2. Dùng ChatbotServiceV2 với AsyncOpenAI trực tiếp
-3. Parallel fetch cho history và mood (đã có)
-4. Streaming bắt đầu NGAY LẬP TỨC, không chờ risk detection
-
-Flow mới:
-User gửi tin → Rule-based risk (instant) → Stream từ OpenAI ngay
+Chat service: sessions, risk detection, streamed replies and stored history.
 """
-import asyncio
 import logging
 
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.chat import ChatMessage, ChatSession
+from app.models.chat import ChatSession
 from app.models.user import User
 from app.core.config import require_openai_configured
 from app.repositories.chat_repository import (
@@ -37,12 +28,8 @@ from app.schemas.chat import (
     SessionStatus,
 )
 
-# Dùng AI detector (gpt-4.1-nano) - nhanh và thông minh hơn rule-based
-from app.services.ai_risk_detector_service import (
-    RiskDetectionResult,
-    get_ai_risk_detector,
-)
-from app.services.chatbot_service_v2 import get_chatbot_service_v2
+from app.services.ai_risk_detector_service import get_ai_risk_detector
+from app.services.chatbot_service_v2 import HISTORY_LIMIT, get_chatbot_service_v2
 
 logger = logging.getLogger(__name__)
 
@@ -68,14 +55,7 @@ class SessionEndedError(ChatServiceError):
 
 
 class ChatServiceV2:
-    """
-    Optimized chat service with minimal latency.
-
-    Key differences from V1:
-    - Uses rule-based risk detection (instant) instead of AI (2-5s)
-    - Uses AsyncOpenAI directly (no LangChain overhead)
-    - Streaming starts immediately after user sends message
-    """
+    """Chat sessions of one student."""
 
     def __init__(self, session: AsyncSession):
         self.db = session
@@ -130,264 +110,97 @@ class ChatServiceV2:
 
         return SessionListResponse(sessions=items, total=total)
 
-    async def send_message_stream(
-        self,
-        session_id: int,
-        user: User,
-        content: str,
-    ):
-        """
-        ULTRA-OPTIMIZED: Stream AI response với minimal latency.
-
-        Flow (tối ưu cho tốc độ):
-        1. Validate session (quick DB lookup)
-        2. Rule-based risk detection (instant, <1ms)
-        3. BẮT ĐẦU STREAM NGAY - không chờ fetch history
-        4. Fetch history + mood PARALLEL với streaming setup
-        5. Save messages SAU KHI stream xong
-
-        Estimated improvement: First token trong ~1-2s (thay vì 3-5s)
-        """
-        import time
-        start_time = time.time()
-
-        # 1. Validate session (quick - single DB query)
+    async def _prepare(self, session_id: int, user: User, content: str):
+        """Validate the session and collect what the model needs, before any output is sent."""
         chat_session = await self.session_repo.get_session_by_id(session_id)
-
         if not chat_session:
             raise SessionNotFoundError(f"Session {session_id} not found")
-
         if chat_session.user_id != user.id:
             raise SessionNotOwnedError("Session does not belong to this user")
-
         if chat_session.status == "ENDED":
             raise SessionEndedError("Cannot send message to ended session")
-
-        logger.debug(f"[ChatV2] Session validated in {time.time() - start_time:.3f}s")
-
-        # 2. AI risk detection (gpt-4.1-nano, ~1s) - chạy song song với fetch DB
-        risk_result = await self.risk_detector.analyze_async(
+        risk = await self.risk_detector.analyze_async(
             text=content,
             conversation_summary=chat_session.conversation_summary,
             last_risk_level=chat_session.last_risk_level,
             last_risk_type=chat_session.last_risk_type,
         )
+        # Sequential: one AsyncSession cannot run concurrent queries.
+        history = await self.message_repo.get_recent_messages(session_id, limit=HISTORY_LIMIT)
+        moods = await self.mood_repo.get_last_n_days(user.id, 3)
+        mood_history = [{"mood_date": str(m.mood_date), "mood_value": m.mood_value} for m in moods] or None
+        return chat_session, risk, history, mood_history
 
-        logger.debug(f"[ChatV2] AI risk detection done in {time.time() - start_time:.3f}s")
-
-        # 3-4. Fetch history and mood. Sequential: one AsyncSession cannot run concurrent queries.
-        history = await self.message_repo.get_recent_messages(session_id, limit=5)
-        mood_entries = await self.mood_repo.get_last_n_days(user.id, 3)
-
-        logger.debug(f"[ChatV2] DB queries done in {time.time() - start_time:.3f}s")
-
-        mood_history = [
-            {
-                "mood_date": str(entry.mood_date),
-                "mood_value": entry.mood_value,
-            }
-            for entry in mood_entries
-        ] if mood_entries else None
-
-        # 5. GỬI "TYPING" INDICATOR NGAY - để user biết bot đang xử lý
-        yield {
-            "type": "typing",
-            "content": {"status": "thinking"}
-        }
-
-        # 6. BẮT ĐẦU STREAM - save user message SAU
-        full_ai_text = ""
-        new_summary = None
-        actions = []
-
-        logger.debug(f"[ChatV2] Starting OpenAI stream at {time.time() - start_time:.3f}s")
-
-        async for chunk in self.chatbot.generate_reply_stream_with_memory(
-            session=chat_session,
-            user_message=content,
-            history=history,
-            risk_result=risk_result,
-            mood_history=mood_history,
-        ):
-            if chunk["type"] == "token":
-                full_ai_text += chunk["content"]
-                yield chunk  # Stream NGAY LẬP TỨC
-
-            elif chunk["type"] == "done":
-                full_ai_text = chunk["content"]["full_text"]
-                actions = chunk["content"].get("actions", [])
-                new_summary = chunk["content"].get("summary")
-
-            elif chunk["type"] == "error":
-                yield chunk
-                return
-
-        logger.debug(f"[ChatV2] Stream completed in {time.time() - start_time:.3f}s")
-
-        # 6. SAU KHI STREAM XONG: Save messages (background-ish)
-        # User đã thấy response rồi, giờ mới save
+    async def _save_exchange(self, session_id, user, content, risk, reply, actions, summary):
+        """Store both messages and the session's latest risk state."""
         user_message = await self.message_repo.create_message(
             session_id=session_id,
             sender_type="USER",
             sender_user_id=user.id,
             content=content,
-            risk_level=risk_result.risk_level,
-            risk_type=risk_result.risk_type,
-            is_sensitive=risk_result.is_sensitive,
-            signals={"matched": risk_result.signals} if risk_result.signals else None,
+            risk_level=risk.risk_level,
+            risk_type=risk.risk_type,
+            is_sensitive=risk.is_sensitive,
+            signals={"matched": risk.signals} if risk.signals else None,
         )
-
         ai_message = await self.message_repo.create_message(
             session_id=session_id,
             sender_type="AI",
             sender_user_id=None,
-            content=full_ai_text,
-            risk_level=risk_result.risk_level,
-            risk_type=risk_result.risk_type,
-            is_sensitive=risk_result.is_sensitive,
+            content=reply,
+            risk_level=risk.risk_level,
+            risk_type=risk.risk_type,
+            is_sensitive=risk.is_sensitive,
         )
-
-        # 7. Update session
-        escalation_action = actions[0] if actions else None
         await self.session_repo.update_session_risk(
             session_id=session_id,
-            last_risk_level=risk_result.risk_level,
-            last_risk_type=risk_result.risk_type,
-            last_escalation_action=escalation_action,
+            last_risk_level=risk.risk_level,
+            last_risk_type=risk.risk_type,
+            last_escalation_action=actions[0] if actions else None,
         )
-
-        # Lưu conversation summary nếu có
-        if new_summary:
-            from sqlalchemy import update
-            from app.models.chat import ChatSession as ChatSessionModel
-            stmt = (
-                update(ChatSessionModel)
-                .where(ChatSessionModel.id == session_id)
-                .values(conversation_summary=new_summary)
-            )
-            await self.db.execute(stmt)
-
+        if summary:
+            await self.db.execute(update(ChatSession).where(ChatSession.id == session_id)
+                                  .values(conversation_summary=summary))
         await self.db.commit()
+        return user_message.id, ai_message.id
 
-        logger.debug(f"[ChatV2] All done in {time.time() - start_time:.3f}s")
-
-        # 8. Send final response
+    async def send_message_stream(self, session_id: int, user: User, content: str):
+        """Yield typing/token chunks while the reply is written, then store it and yield "done"."""
+        chat_session, risk, history, mood_history = await self._prepare(session_id, user, content)
+        yield {"type": "typing", "content": {"status": "thinking"}}
+        done = None
+        async for chunk in self.chatbot.stream_reply(chat_session, content, history, risk, mood_history):
+            if chunk["type"] == "done":
+                done = chunk["content"]
+            else:
+                yield chunk
+        user_message_id, ai_message_id = await self._save_exchange(
+            session_id, user, content, risk, done["full_text"], done["actions"], done["summary"])
         yield {
             "type": "done",
             "content": {
-                "user_message_id": user_message.id,
-                "ai_message_id": ai_message.id,
-                "risk_level": risk_result.risk_level,
-                "risk_type": risk_result.risk_type,
-                "recommended_actions": actions,
-            }
+                "user_message_id": user_message_id,
+                "ai_message_id": ai_message_id,
+                "risk_level": risk.risk_level,
+                "risk_type": risk.risk_type,
+                "recommended_actions": done["actions"],
+            },
         }
 
-    def _get_actions_for_risk(self, risk_level: str, risk_type: str) -> list[str]:
-        """Get recommended actions based on risk level."""
-        if risk_level == "CRITICAL":
-            return ["OPEN_SOS_MODULE", "OPEN_REPORT_MODULE"]
-        elif risk_level == "HIGH":
-            return ["OPEN_SOS_MODULE", "OPEN_REPORT_MODULE"]
-        elif risk_level == "MEDIUM":
-            if risk_type == "BULLYING":
-                return ["OPEN_REPORT_MODULE", "OPEN_EXERCISES"]
-            return ["OPEN_EXERCISES", "OPEN_EMOTION_DIARY"]
-        elif risk_level == "LOW" and risk_type == "EMOTIONAL":
-            return ["OPEN_EXERCISES", "OPEN_EMOTION_DIARY"]
-        else:
-            return []
-
-    async def send_message(
-        self,
-        session_id: int,
-        user: User,
-        content: str,
-    ) -> MessageCreateResponse:
-        """Non-streaming version (backwards compatibility)."""
-        # Validate session
-        chat_session = await self.session_repo.get_session_by_id(session_id)
-
-        if not chat_session:
-            raise SessionNotFoundError(f"Session {session_id} not found")
-
-        if chat_session.user_id != user.id:
-            raise SessionNotOwnedError("Session does not belong to this user")
-
-        if chat_session.status == "ENDED":
-            raise SessionEndedError("Cannot send message to ended session")
-
-        # AI risk detection (gpt-4.1-nano)
-        risk_result = await self.risk_detector.analyze_async(
-            text=content,
-            conversation_summary=chat_session.conversation_summary,
-            last_risk_level=chat_session.last_risk_level,
-            last_risk_type=chat_session.last_risk_type,
-        )
-
-        # Save user message
-        user_message = await self.message_repo.create_message(
-            session_id=session_id,
-            sender_type="USER",
-            sender_user_id=user.id,
-            content=content,
-            risk_level=risk_result.risk_level,
-            risk_type=risk_result.risk_type,
-            is_sensitive=risk_result.is_sensitive,
-            signals={"matched": risk_result.signals} if risk_result.signals else None,
-        )
-
-        # Get context
-        history = await self.message_repo.get_recent_messages(session_id, limit=10)
-        mood_entries = await self.mood_repo.get_last_n_days(user.id, 5)
-        mood_history = [
-            {
-                "mood_date": str(entry.mood_date),
-                "mood_value": entry.mood_value,
-                "note": entry.note,
-            }
-            for entry in mood_entries
-        ] if mood_entries else None
-
-        # Generate AI response
-        chatbot_response = await self.chatbot.generate_reply(
-            session=chat_session,
-            user_message=content,
-            history=history,
-            risk_result=risk_result,
-            mood_history=mood_history,
-        )
-
-        # Save AI message
-        ai_message = await self.message_repo.create_message(
-            session_id=session_id,
-            sender_type="AI",
-            sender_user_id=None,
-            content=chatbot_response.ai_message,
-            risk_level=risk_result.risk_level,
-            risk_type=risk_result.risk_type,
-            is_sensitive=risk_result.is_sensitive,
-        )
-
-        # Update session
-        await self.session_repo.update_session_risk(
-            session_id=session_id,
-            last_risk_level=risk_result.risk_level,
-            last_risk_type=risk_result.risk_type,
-            last_escalation_action=chatbot_response.recommended_actions[0] if chatbot_response.recommended_actions else None,
-        )
-
-        await self.db.commit()
-
+    async def send_message(self, session_id: int, user: User, content: str) -> MessageCreateResponse:
+        """Non-streaming variant."""
+        chat_session, risk, history, mood_history = await self._prepare(session_id, user, content)
+        reply = await self.chatbot.generate_reply(chat_session, content, history, risk, mood_history)
+        user_message_id, ai_message_id = await self._save_exchange(
+            session_id, user, content, risk, reply.ai_message, reply.recommended_actions,
+            reply.conversation_summary)
         return MessageCreateResponse(
-            user_message_id=user_message.id,
-            ai_message_id=ai_message.id,
-            ai_message=chatbot_response.ai_message,
-            risk_level=RiskLevel(risk_result.risk_level),
-            risk_type=RiskType(risk_result.risk_type),
-            recommended_actions=[
-                RecommendedAction(a) for a in risk_result.recommended_actions
-            ],
+            user_message_id=user_message_id,
+            ai_message_id=ai_message_id,
+            ai_message=reply.ai_message,
+            risk_level=RiskLevel(risk.risk_level),
+            risk_type=RiskType(risk.risk_type),
+            recommended_actions=[RecommendedAction(a) for a in reply.recommended_actions],
         )
 
     async def list_messages(
@@ -415,7 +228,7 @@ class ChatServiceV2:
                 sender_type=m.sender_type,
                 content=m.content,
                 risk_level=RiskLevel(m.risk_level) if m.risk_level else None,
-                risk_type=RiskType(m.risk_type) if m.risk_type else None,
+                risk_type=RiskType(m.risk_type) if m.risk_type in RiskType.__members__ else None,
                 created_at=m.created_at,
             )
             for m in messages

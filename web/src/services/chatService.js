@@ -1,260 +1,106 @@
 /**
- * Chat Service - Kết nối với Module 3 Chat API.
- * Không có bot giả lập khi lỗi: người dùng phải biết khi Calmi AI không phản hồi.
+ * Chat with Calmi AI. Conversations live on the server.
+ * No simulated bot on failure: the student must know when Calmi does not answer.
  */
-import { chatAPI } from '../api';
-import { API_BASE_URL } from '../api/baseUrl';
-import { authenticatedFetch } from '../api/client';
+import { chatAPI } from '../api/chat.js';
+import { API_BASE_URL } from '../api/baseUrl.js';
+import { authenticatedFetch } from '../api/client.js';
 
-// Lời chào và gợi ý hiển thị trên giao diện chat
+export const greeting = {
+    id: 'greeting', sender: 'bot',
+    text: 'Chào bạn! Tớ là Calmi. Hôm nay bạn cảm thấy thế nào? Tớ ở đây để lắng nghe bạn nè! 😊',
+};
+
 export const chatConfig = {
-    initialMessages: [
-        {
-            id: 1,
-            sender: 'bot',
-            text: 'Chào bạn! Tớ là Calmi. Hôm nay bạn cảm thấy thế nào? Tớ ở đây để lắng nghe bạn nè! 😊',
-            time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        }
-    ],
     emotions: [
-        { emoji: "/assets/e2.png", label: "Vui vẻ" },
-        { emoji: "/assets/e5.png", label: "Buồn" },
-        { emoji: "/assets/e7.png", label: "Giận" },
-        { emoji: "/assets/e4.png", label: "Lo lắng" },
-        { emoji: "/assets/e6.png", label: "Mệt" },
+        { image: '/assets/e2.png', label: 'Vui vẻ', text: 'Hôm nay tớ thấy vui vẻ' },
+        { image: '/assets/e5.png', label: 'Buồn', text: 'Tớ đang thấy buồn' },
+        { image: '/assets/e7.png', label: 'Giận', text: 'Tớ đang thấy giận' },
+        { image: '/assets/e4.png', label: 'Lo lắng', text: 'Tớ đang thấy lo lắng' },
+        { image: '/assets/e6.png', label: 'Mệt', text: 'Tớ đang thấy mệt' },
     ],
-    suggestions: [
-        "Hôm nay tớ vui lắm! 🥳",
-        "Tớ bị điểm kém... 😔",
-        "Tớ cãi nhau với bạn 😠",
-        "Tớ thấy cô đơn quá 🥺"
-    ]
+    suggestions: ['Hôm nay tớ vui lắm! 🥳', 'Tớ bị điểm kém... 😔', 'Tớ cãi nhau với bạn 😠', 'Tớ thấy cô đơn quá 🥺'],
 };
 
-// Map recommended actions từ API sang navigation paths
-const actionMap = {
-    'OPEN_REPORT_MODULE': 'anonymous-letter',
-    'OPEN_SOS_MODULE': 'emergency-contacts',
-    'OPEN_EXERCISES': 'education',
-    'OPEN_EMOTION_DIARY': 'profile',
+const ACTIONS = {
+    OPEN_REPORT_MODULE: { label: 'Gửi thư cho người lớn', action: 'anonymous-letter', primary: true },
+    OPEN_SOS_MODULE: { label: 'Gọi trợ giúp khẩn cấp', action: 'emergency-contacts', primary: true },
+    OPEN_EXERCISES: { label: 'Bài tập thư giãn', action: 'education' },
+    OPEN_EMOTION_DIARY: { label: 'Nhật ký cảm xúc', action: 'mood-detail' },
 };
+export const toActions = codes => (codes || []).map(code => ACTIONS[code]).filter(Boolean);
 
-/**
- * Tạo session chat mới
- */
-export const createChatSession = async () => {
-    const response = await chatAPI.createSession();
-    // Axios interceptor unwraps response.data, so response = { status_code, success, data: {...}, message }
-    const sessionData = response.data;
-    return {
-        sessionId: sessionData.session_id,
-        startedAt: sessionData.started_at,
-        status: sessionData.status,
-    };
-};
-
-// Mã lỗi ổn định từ backend (SSE "error" / HTTP 503) -> câu hiển thị cho học sinh
 export const AI_UNAVAILABLE = 'AI_UNAVAILABLE';
 const HELP_HINT = 'Nếu bạn cần giúp ngay, hãy gọi 111 hoặc mở mục Liên hệ khẩn cấp.';
 
-export const chatErrorReply = (code) => ({
-    text: code === AI_UNAVAILABLE
-        ? `Calmi AI đang tạm ngưng nên chưa trả lời được bạn. ${HELP_HINT}`
-        : `Mình chưa kết nối được tới Calmi. Bạn kiểm tra mạng rồi thử lại nhé. ${HELP_HINT}`,
-    actions: [{ label: 'Gọi trợ giúp khẩn cấp', action: 'emergency-contacts', type: 'primary' }],
+/** What the student reads when no answer came. `error.userText` is a sentence from the server. */
+export const chatErrorReply = error => ({
+    text: error?.userText ? `${error.userText} ${HELP_HINT}`
+        : error?.code === AI_UNAVAILABLE ? `Calmi AI đang tạm ngưng nên chưa trả lời được bạn. ${HELP_HINT}`
+            : `Calmi chưa trả lời được bạn lúc này. Bạn kiểm tra mạng rồi thử lại nhé. ${HELP_HINT}`,
+    actions: [ACTIONS.OPEN_SOS_MODULE],
 });
 
+const chatError = (code, userText) => Object.assign(new Error(code), { code, userText });
 
-/**
- * Gửi tin nhắn và nhận phản hồi từ AI
- */
-export const sendChatMessage = async (sessionId, content) => {
-    const response = await chatAPI.sendMessage(sessionId, content);
-    // Axios interceptor unwraps, so response = { status_code, success, data: {...}, message }
-    const data = response.data;
-
-    return {
-        userMessageId: data.user_message_id,
-        aiMessageId: data.ai_message_id,
-        aiMessage: data.ai_message,
-        riskLevel: data.risk_level,
-        riskType: data.risk_type,
-        actions: (data.recommended_actions || []).map(action => ({
-            label: getActionLabel(action),
-            action: actionMap[action] || 'education',
-            type: action.includes('SOS') || action.includes('REPORT') ? 'primary' : 'secondary',
-        })),
-    };
-};
-
-
-/**
- * Gửi tin nhắn và nhận phản hồi STREAMING từ AI (OPTIMIZED V2)
- * @param {number} sessionId
- * @param {string} content
- * @param {function} onToken - Callback khi nhận được text token
- * @param {function} onDone - Callback khi streaming hoàn thành
- * @param {function} onError - Callback khi có lỗi
- * @param {function} onRiskUpdate - (Optional) Callback khi risk level được cập nhật realtime
- */
-export const sendChatMessageStream = async (sessionId, content, onToken, onDone, onError, onRiskUpdate = null, _retried = false) => {
-    try {
-        const token = localStorage.getItem('access_token');
-
-        // USE V2 ENDPOINT (optimized, rule-based risk, no AI hallucination on risk)
-        const response = await authenticatedFetch(
-            `${API_BASE_URL}/api/v1/chat/sessions/${sessionId}/messages/stream-v2`,
-            {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Authorization': `Bearer ${token}`,
-                },
-                body: JSON.stringify({ content }),
-            }
-        );
-
-        if (!response.ok) {
-            onError(response.status === 503 ? AI_UNAVAILABLE : `HTTP ${response.status}`);
-            return;
-        }
-
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-        let aiMessage = '';
-        let actions = null;
-        let currentRiskLevel = null;  // Track current risk for updates
-
-        while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n\n');
-            buffer = lines.pop(); // Keep incomplete line
-
-            for (const line of lines) {
-                if (line.startsWith('data: ')) {
-                    const data = JSON.parse(line.slice(6));
-
-                    if (data.type === 'typing') {
-                        // Bot đang "nghĩ" - có thể show indicator
-                        console.log('🤔 Bot is thinking...');
-                    } else if (data.type === 'token') {
-                        aiMessage += data.content;
-                        onToken(data.content);
-                    } else if (data.type === 'risk_update') {
-                        // NEW: Handle realtime risk update from optimized backend
-                        currentRiskLevel = data.content.risk_level;
-                        if (onRiskUpdate) {
-                            onRiskUpdate({
-                                riskLevel: data.content.risk_level,
-                                riskType: data.content.risk_type,
-                                actions: (data.content.recommended_actions || []).map(action => ({
-                                    label: getActionLabel(action),
-                                    action: actionMap[action] || 'education',
-                                    type: action.includes('SOS') || action.includes('REPORT') ? 'primary' : 'secondary',
-                                })),
-                            });
-                        }
-                        // Log for debugging
-                        console.log('🔔 Risk updated during stream:', data.content.risk_level);
-                    } else if (data.type === 'done') {
-                        const finalData = data.content;
-                        actions = (finalData.recommended_actions || []).map(action => ({
-                            label: getActionLabel(action),
-                            action: actionMap[action] || 'education',
-                            type: action.includes('SOS') || action.includes('REPORT') ? 'primary' : 'secondary',
-                        }));
-                        onDone({
-                            aiMessage,
-                            actions,
-                            riskLevel: finalData.risk_level,
-                            riskType: finalData.risk_type,
-                            aiMessageId: finalData.ai_message_id,
-                        });
-                    } else if (data.type === 'error') {
-                        const errContent = data.content || '';
-                        // Auto-recover: Session không tồn tại → tạo mới và retry 1 lần
-                        if (!_retried && (errContent === 'Session not found' || errContent.includes('not found'))) {
-                            console.warn('⚠️ Session not found, creating new session and retrying...');
-                            try {
-                                const newSession = await createChatSession();
-                                localStorage.setItem('calmi_session_id', newSession.sessionId);
-                                // Retry với session mới (flag _retried=true để tránh vòng lặp)
-                                await sendChatMessageStream(newSession.sessionId, content, onToken, onDone, onError, onRiskUpdate, true);
-                                return;
-                            } catch (retryErr) {
-                                console.error('Retry failed:', retryErr);
-                            }
-                        }
-                        onError(errContent);
-                    }
-                }
-            }
-        }
-    } catch (error) {
-        console.error('Stream error:', error);
-        onError(error.message);
+/** Read a server-sent event stream, whatever way the network cut it. */
+export async function* readEvents(stream) {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+        const { done, value } = await reader.read();
+        buffer += done ? decoder.decode() : decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = done ? '' : events.pop();
+        for (const event of events) if (event.startsWith('data: ')) yield JSON.parse(event.slice(6));
+        if (done) return;
     }
 }
 
-/**
- * Lấy lịch sử tin nhắn
- */
-export const getChatHistory = async (sessionId, limit = 50) => {
-    try {
-        const response = await chatAPI.getMessages(sessionId, { limit });
-        // Axios interceptor unwraps, so response = { status_code, success, data: {...}, message }
-        const data = response.data;
-        return (data.messages || []).map(msg => ({
-            id: msg.id,
-            sender: msg.sender_type === 'USER' ? 'user' : 'bot',
-            text: msg.content,
-            time: new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-            riskLevel: msg.risk_level,
-        }));
-    } catch (error) {
-        console.error('Get history error:', error);
-        return getLocalHistory();
+async function streamAnswer(sessionId, content, onToken) {
+    const response = await authenticatedFetch(`${API_BASE_URL}/api/v1/chat/sessions/${sessionId}/messages/stream-v2`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }),
+    });
+    if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw chatError(response.status === 503 ? AI_UNAVAILABLE : `HTTP_${response.status}`,
+            response.status === 429 && typeof body.detail === 'string' ? body.detail : undefined);
     }
-};
+    let text = '';
+    for await (const event of readEvents(response.body)) {
+        if (event.type === 'token') { text += event.content; onToken(text); }
+        else if (event.type === 'error') throw chatError(event.content);
+        else if (event.type === 'done') return { text, actions: toActions(event.content.recommended_actions) };
+    }
+    throw chatError('INTERRUPTED');
+}
+
+const createSession = async () => (await chatAPI.createSession()).data.session_id;
 
 /**
- * Kết thúc session
+ * Send one message; opens a conversation when there is none, or when the old one is gone.
+ * Returns { sessionId, text, actions }.
  */
-export const endChatSession = async (sessionId) => {
+export async function sendMessage(sessionId, content, onToken, onSession) {
+    const open = async () => { const id = await createSession(); onSession(id); return id; };
+    const id = sessionId ?? await open();
     try {
-        await chatAPI.endSession(sessionId);
-        return { success: true };
+        return await streamAnswer(id, content, onToken);
     } catch (error) {
-        console.error('End session error:', error);
-        return { success: false, error: error.message };
+        if (!sessionId || !['Session not found', 'Session ended', 'Forbidden'].includes(error.code)) throw error;
+        return streamAnswer(await open(), content, onToken);
     }
-};
+}
 
-// Helper: Get action label
-const getActionLabel = (action) => {
-    const labels = {
-        'OPEN_REPORT_MODULE': 'Báo cáo ẩn danh',
-        'OPEN_SOS_MODULE': 'Gọi trợ giúp khẩn cấp',
-        'OPEN_EXERCISES': 'Bài tập thư giãn',
-        'OPEN_EMOTION_DIARY': 'Nhật ký cảm xúc',
-    };
-    return labels[action] || action;
-};
+export const getSessions = async () => (await chatAPI.getSessions({ limit: 50 })).data.sessions;
 
-const getLocalHistory = () => {
-    const saved = localStorage.getItem('calmi_chat_history');
-    return saved ? JSON.parse(saved) : chatConfig.initialMessages;
-};
-
-export default {
-    chatConfig,
-    createChatSession,
-    sendChatMessage,
-    sendChatMessageStream,
-    getChatHistory,
-    endChatSession,
-};
+const PAGE = 200;
+/** The newest messages of a conversation, oldest first. */
+export async function getMessages(sessionId) {
+    let { data } = await chatAPI.getMessages(sessionId, { limit: PAGE });
+    if (data.total > PAGE) ({ data } = await chatAPI.getMessages(sessionId, { limit: PAGE, offset: data.total - PAGE }));
+    return data.messages.map(m => ({
+        id: m.id, sender: m.sender_type === 'USER' ? 'user' : 'bot', text: m.content, at: m.created_at,
+    }));
+}

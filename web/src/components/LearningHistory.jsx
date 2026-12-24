@@ -17,8 +17,8 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
 
     const loadHistory = async () => {
         setLoading(true);
-        const result = await getLearningHistory();
-        setData(result);
+        try { setData(await getLearningHistory()); }
+        catch (error) { console.error('Load learning history error:', error); }
         setLoading(false);
     };
 
@@ -37,8 +37,9 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
 
     if (!data) return null;
 
-    const { exercises, booklets, minigames, totalPoints } = data;
-    const totalActivities = exercises.length + booklets.length + minigames.length;
+    const { exercises, booklets, minigames, quizLevels, totalPoints } = data;
+    const finished = exercises.length + booklets.filter(b => b.progress_percent >= 100).length + minigames.length + quizLevels.length;
+    const totalActivities = exercises.length + booklets.length + minigames.length + quizLevels.length;
 
     // Compact variant for Profile page
     if (variant === 'compact') {
@@ -66,8 +67,8 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
                             <p className="text-xs text-[#92400E]/70">Sách</p>
                         </div>
                         <div className="text-center">
-                            <p className="text-lg font-bold text-[#92400E]">{minigames.length}</p>
-                            <p className="text-xs text-[#92400E]/70">Game</p>
+                            <p className="text-lg font-bold text-[#92400E]">{quizLevels.length}</p>
+                            <p className="text-xs text-[#92400E]/70">Cấp độ</p>
                         </div>
                     </div>
                 </div>
@@ -82,7 +83,7 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
             <div className="bg-gradient-to-br from-[#FEF3C7] to-[#FDE68A] p-6 pb-20 relative">
                 <div className="flex items-center justify-between mb-4">
                     <button
-                        onClick={onClose}
+                        onClick={onClose} aria-label="Quay lại"
                         className="w-10 h-10 bg-white/30 rounded-full flex items-center justify-center"
                     >
                         <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#92400E" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -104,7 +105,7 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
                             <p className="text-xs text-[#92400E]/70">Hoạt động</p>
                         </div>
                         <div>
-                            <p className="text-xl font-bold text-[#92400E]">{exercises.length}</p>
+                            <p className="text-xl font-bold text-[#92400E]">{finished}</p>
                             <p className="text-xs text-[#92400E]/70">Hoàn thành</p>
                         </div>
                     </div>
@@ -112,10 +113,10 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
             </div>
 
             {/* Content */}
-            <div className="flex-1 -mt-10 bg-[#F8F9FD] rounded-t-[32px] overflow-hidden">
+            <div className="relative z-10 flex-1 min-h-0 flex flex-col -mt-10 bg-[#F8F9FD] rounded-t-[32px] overflow-hidden">
                 {/* Tabs */}
                 <div className="flex gap-2 p-4 overflow-x-auto scrollbar-hide">
-                    {['all', 'exercises', 'booklets', 'minigames'].map(tab => (
+                    {['all', 'exercises', 'booklets', 'levels', ...(minigames.length ? ['minigames'] : [])].map(tab => (
                         <button
                             key={tab}
                             onClick={() => setActiveTab(tab)}
@@ -127,6 +128,7 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
                             {tab === 'all' && 'Tất cả'}
                             {tab === 'exercises' && `📝 Bài tập (${exercises.length})`}
                             {tab === 'booklets' && `📚 Sách (${booklets.length})`}
+                            {tab === 'levels' && `🚀 Cấp độ (${quizLevels.length})`}
                             {tab === 'minigames' && `🎮 Game (${minigames.length})`}
                         </button>
                     ))}
@@ -134,7 +136,7 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
 
                 {/* List */}
                 <div className="flex-1 overflow-y-auto px-4 pb-20 space-y-3">
-                    <AnimatePresence mode="wait">
+                    <AnimatePresence>
                         {(activeTab === 'all' || activeTab === 'exercises') && exercises.map((item, idx) => (
                             <motion.div
                                 key={`ex-${item.id}`}
@@ -152,7 +154,7 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
                                             {item.content_title || 'Bài tập'}
                                         </h4>
                                         <p className="text-xs text-gray-500">
-                                            Điểm: {item.score || 0}% • {Math.round((item.duration_seconds || 0) / 60)} phút
+                                            {item.score === null ? 'Đã hoàn thành' : `Điểm: ${item.score}%`} • {Math.max(1, Math.round((item.duration_seconds || 0) / 60))} phút
                                         </p>
                                     </div>
                                     <span className="text-xs text-gray-400">
@@ -189,6 +191,16 @@ const LearningHistory = ({ variant = 'full', onClose }) => {
                                         </div>
                                     </div>
                                 </div>
+                            </motion.div>
+                        ))}
+
+                        {(activeTab === 'all' || activeTab === 'levels') && quizLevels.map(item => (
+                            <motion.div key={`level-${item.level_id}`} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="bg-white rounded-2xl p-4 shadow-sm flex items-center gap-3">
+                                <span className="w-10 h-10 bg-[#E8F5E9] rounded-xl flex items-center justify-center text-lg">🚀</span>
+                                <span className="flex-1">
+                                    <span className="block font-bold text-[#363853] text-sm">{item.title}</span>
+                                    <span className="block text-xs text-gray-500">{'⭐'.repeat(item.stars) || 'Chưa có sao'} • {item.best_score}%</span>
+                                </span>
                             </motion.div>
                         ))}
 

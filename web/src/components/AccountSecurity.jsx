@@ -14,7 +14,7 @@ export default function AccountSecurity() {
         try {
             await authAPI.changePassword(current, next);
             clearSession();
-            window.alert('Đã đổi mật khẩu. Vui lòng đăng nhập lại.');
+            window.alert('Đã đổi mật khẩu. Bạn hãy đăng nhập lại nhé.');
         } catch (error) { setMessage(error.message); }
         finally { setBusy(false); }
     }

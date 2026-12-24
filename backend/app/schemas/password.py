@@ -5,7 +5,7 @@ from pydantic import AfterValidator, Field
 
 def validate_password(value: str) -> str:
     if len(value.encode("utf-8")) > 72:
-        raise ValueError("Mat khau khong duoc vuot qua 72 byte UTF-8")
+        raise ValueError("Mật khẩu quá dài (tối đa 72 byte)")
     return value
 
 

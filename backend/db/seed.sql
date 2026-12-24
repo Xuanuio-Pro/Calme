@@ -91,6 +91,23 @@ INSERT INTO users (school_id, role_id, full_name, email, phone, username, passwo
 VALUES (v_school1_id, v_role_sadmin, 'Phạm Văn Đức', 'duc.pham@nguyendu.edu.vn', '0903334455', 'admin01', v_pass, 'ACTIVE', true)
 ON CONFLICT (username) DO NOTHING;
 
+-- Support organisation with its own account
+IF NOT EXISTS (SELECT 1 FROM support_organizations WHERE name = 'Trung tâm hỗ trợ trẻ em (demo)') THEN
+    INSERT INTO support_organizations (name, type, description, phone, email)
+    VALUES ('Trung tâm hỗ trợ trẻ em (demo)', 'NGO', 'Tổ chức mẫu để thử nghiệm', '111', 'demo-org@example.com');
+END IF;
+INSERT INTO users (support_org_id, role_id, full_name, email, username, password_hash, status, is_email_verified)
+SELECT o.id, r.id, 'Cán bộ tiếp nhận', 'org01@example.com', 'org01', v_pass, 'ACTIVE', true
+FROM support_organizations o, roles r
+WHERE o.name = 'Trung tâm hỗ trợ trẻ em (demo)' AND r.code = 'ORGANIZATION'
+ON CONFLICT (username) DO NOTHING;
+
+-- System admin
+INSERT INTO users (role_id, full_name, email, username, password_hash, status, is_email_verified)
+SELECT id, 'Quản trị hệ thống', 'system01@example.com', 'system01', v_pass, 'ACTIVE', true
+FROM roles WHERE code = 'SYSTEM_ADMIN'
+ON CONFLICT (username) DO NOTHING;
+
 -- ============================================================
 -- 4. CLASSES
 -- ============================================================
@@ -203,5 +220,7 @@ RAISE NOTICE 'student03    → Học sinh';
 RAISE NOTICE 'teacher01    → Giáo viên';
 RAISE NOTICE 'counselor01  → Tham vấn viên';
 RAISE NOTICE 'admin01      → Quản trị trường';
+RAISE NOTICE 'org01        → Tổ chức hỗ trợ';
+RAISE NOTICE 'system01     → Quản trị hệ thống';
 
 END $$;

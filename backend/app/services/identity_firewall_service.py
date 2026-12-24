@@ -22,11 +22,11 @@ def sanitize_image(content: bytes, declared_type: str | None) -> bytes:
             warnings.simplefilter("error", Image.DecompressionBombWarning)
             with Image.open(io.BytesIO(content)) as source:
                 if source.format not in FORMATS or declared_type != FORMATS[source.format]:
-                    raise HTTPException(415, "Chi nhan anh JPEG, PNG, WebP dung dinh dang")
+                    raise HTTPException(415, "Chỉ nhận ảnh JPEG, PNG hoặc WebP")
                 if source.width * source.height > settings.MAX_IMAGE_PIXELS:
-                    raise HTTPException(413, "Anh vuot gioi han so diem anh")
+                    raise HTTPException(413, "Ảnh có độ phân giải quá lớn")
                 if getattr(source, "n_frames", 1) != 1:
-                    raise HTTPException(415, "Chua ho tro anh dong")
+                    raise HTTPException(415, "Chưa hỗ trợ ảnh động")
                 source.load()
                 rotated = ImageOps.exif_transpose(source).convert("RGB")
                 clean = Image.new("RGB", rotated.size)
@@ -35,12 +35,12 @@ def sanitize_image(content: bytes, declared_type: str | None) -> bytes:
                 clean.save(output, format="JPEG", quality=90)
                 data = output.getvalue()
                 if len(data) > settings.MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, "Anh sau xu ly vuot gioi han dung luong")
+                    raise HTTPException(413, "Ảnh vượt giới hạn dung lượng")
                 return data
     except HTTPException:
         raise
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError, Image.DecompressionBombWarning):
-        raise HTTPException(415, "Tep anh hong hoac khong an toan")
+        raise HTTPException(415, "Tệp ảnh bị hỏng hoặc không an toàn")
 
 
 class IdentityFirewallService:
@@ -55,13 +55,13 @@ class IdentityFirewallService:
 
     async def process_attachments(self, upload_files: list[UploadFile]):
         if len(upload_files) > settings.MAX_ATTACHMENTS:
-            raise HTTPException(413, "Qua nhieu tep dinh kem")
+            raise HTTPException(413, "Quá nhiều ảnh đính kèm")
         results = []
         try:
             for upload in upload_files:
                 content = await upload.read(settings.MAX_UPLOAD_BYTES + 1)
                 if len(content) > settings.MAX_UPLOAD_BYTES:
-                    raise HTTPException(413, "Tep dinh kem vuot gioi han dung luong")
+                    raise HTTPException(413, "Ảnh đính kèm vượt giới hạn dung lượng")
                 clean = await asyncio.to_thread(sanitize_image, content, upload.content_type)
                 name = uuid.uuid4().hex + ".jpg"
                 folder = Path(settings.STORAGE_DIR).resolve() / "anonymized"

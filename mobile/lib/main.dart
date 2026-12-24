@@ -1,49 +1,81 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'package:webview_flutter_android/webview_flutter_android.dart';
 import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart';
 
 import 'link_policy.dart';
+import 'server_address.dart';
+import 'server_screen.dart';
 
-/// Web app URL, set at build time: --dart-define=APP_WEB_URL=https://...
+/// Optional default server, set at build time: --dart-define=APP_WEB_URL=https://...
+/// Without it the app asks for the address on first start.
 const String appWebUrl = String.fromEnvironment('APP_WEB_URL');
 
-void main() {
+const _serverKey = 'server_address';
+
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const MyApp());
+  final store = await SharedPreferences.getInstance();
+  final saved = parseServerAddress(store.getString(_serverKey) ?? '');
+  runApp(MyApp(
+    server: saved ?? parseServerAddress(appWebUrl),
+    onServerChosen: (server) => store.setString(_serverKey, server.origin),
+  ));
 }
 
-class MyApp extends StatelessWidget {
-  const MyApp({super.key, this.webUrl = appWebUrl});
+class MyApp extends StatefulWidget {
+  const MyApp({super.key, this.server, this.onServerChosen});
 
-  final String webUrl;
+  final Uri? server;
+  final ValueChanged<Uri>? onServerChosen;
+
+  @override
+  State<MyApp> createState() => _MyAppState();
+}
+
+class _MyAppState extends State<MyApp> {
+  late Uri? _server = widget.server;
+  bool _changing = false;
 
   @override
   Widget build(BuildContext context) {
-    final home = Uri.tryParse(webUrl);
-    final valid = home != null && home.hasScheme && home.host.isNotEmpty;
+    final server = _server;
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'Calmi',
-      home: valid
-          ? WebViewPage(home: home)
-          : const MessageScreen(
-              title: 'Thiếu cấu hình',
-              message:
-                  'Bản build này chưa có địa chỉ web. Build lại với --dart-define=APP_WEB_URL=https://...',
+      theme: ThemeData(colorSchemeSeed: const Color(0xFF6C7AC9)),
+      home: server == null || _changing
+          ? ServerScreen(
+              current: server,
+              onCancel: server == null ? null : () => setState(() => _changing = false),
+              onChosen: (chosen) {
+                widget.onServerChosen?.call(chosen);
+                setState(() {
+                  _server = chosen;
+                  _changing = false;
+                });
+              },
+            )
+          : WebViewPage(
+              key: ValueKey(server.origin),
+              home: server,
+              onChangeServer: () => setState(() => _changing = true),
             ),
     );
   }
 }
 
 class WebViewPage extends StatefulWidget {
-  const WebViewPage({super.key, required this.home});
+  const WebViewPage({super.key, required this.home, required this.onChangeServer});
 
   final Uri home;
+  final VoidCallback onChangeServer;
 
   @override
   State<WebViewPage> createState() => _WebViewPageState();
@@ -76,6 +108,10 @@ class _WebViewPageState extends State<WebViewPage> {
       ..setOverScrollMode(WebViewOverScrollMode.never)
       ..setVerticalScrollBarEnabled(false)
       ..enableZoom(false)
+      // The login page shows "Đổi máy chủ" when this channel exists.
+      ..addJavaScriptChannel('CalmiApp', onMessageReceived: (message) {
+        if (message.message == 'change-server') widget.onChangeServer();
+      })
       ..setNavigationDelegate(
         NavigationDelegate(
           onNavigationRequest: _onNavigationRequest,
@@ -130,7 +166,8 @@ class _WebViewPageState extends State<WebViewPage> {
     if (_controller.platform is AndroidWebViewController) {
       AndroidWebViewController.enableDebugging(kDebugMode);
       (_controller.platform as AndroidWebViewController)
-          .setMediaPlaybackRequiresUserGesture(false);
+        ..setMediaPlaybackRequiresUserGesture(false)
+        ..setOnShowFileSelector(_pickImages);
     }
   }
 
@@ -150,6 +187,28 @@ class _WebViewPageState extends State<WebViewPage> {
         return NavigationDecision.prevent;
       case LinkAction.block:
         return NavigationDecision.prevent;
+    }
+  }
+
+  /// Photos for a letter. The system photo picker needs no storage permission, and resizing
+  /// turns large or HEIC camera photos into JPEG files the server accepts.
+  Future<List<String>> _pickImages(FileSelectorParams params) async {
+    final picker = ImagePicker();
+    const side = 2000.0;
+    try {
+      if (params.mode != FileSelectorMode.openMultiple) {
+        final image = await picker.pickImage(
+            source: ImageSource.gallery, maxWidth: side, maxHeight: side, imageQuality: 85);
+        return [if (image != null) Uri.file(image.path).toString()];
+      }
+      final images = await picker.pickMultiImage(maxWidth: side, maxHeight: side, imageQuality: 85, limit: 5);
+      return [for (final image in images) Uri.file(image.path).toString()];
+    } on PlatformException catch (error) {
+      debugPrint('Image picker failed: ${error.code}');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Không mở được thư viện ảnh.')));
+      }
+      return [];
     }
   }
 
@@ -217,8 +276,9 @@ class _WebViewPageState extends State<WebViewPage> {
           child: _loadFailed
               ? MessageScreen(
                   title: 'Không kết nối được',
-                  message: 'Kiểm tra kết nối mạng rồi thử lại. Nếu bạn cần giúp ngay, hãy gọi 111.',
+                  message: 'Kiểm tra kết nối mạng rồi thử lại.',
                   onRetry: _retry,
+                  onChangeServer: widget.onChangeServer,
                 )
               : Stack(
                   children: [
@@ -238,11 +298,12 @@ class _WebViewPageState extends State<WebViewPage> {
 }
 
 class MessageScreen extends StatelessWidget {
-  const MessageScreen({super.key, required this.title, required this.message, this.onRetry});
+  const MessageScreen({super.key, required this.title, required this.message, this.onRetry, this.onChangeServer});
 
   final String title;
   final String message;
   final VoidCallback? onRetry;
+  final VoidCallback? onChangeServer;
 
   @override
   Widget build(BuildContext context) {
@@ -262,6 +323,10 @@ class MessageScreen extends StatelessWidget {
                   const SizedBox(height: 24),
                   FilledButton(onPressed: onRetry, child: const Text('Thử lại')),
                 ],
+                if (onChangeServer != null)
+                  TextButton(onPressed: onChangeServer, child: const Text('Đổi máy chủ')),
+                const SizedBox(height: 16),
+                const EmergencyCall(),
               ],
             ),
           ),

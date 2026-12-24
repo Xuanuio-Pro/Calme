@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { moodOptions } from '../services/moodService';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useBackHandler } from '../hooks/useBackHandler';
 
 const MoodPicker = ({ isOpen, onClose, onSave }) => {
     const [surveyStep, setSurveyStep] = useState(0); // 0: Mood, 1: Survey
@@ -14,6 +15,8 @@ const MoodPicker = ({ isOpen, onClose, onSave }) => {
     const handleMoodSelect = (mood) => {
         setSelectedMood(mood);
     };
+
+    useBackHandler(isOpen, () => (surveyStep === 1 ? setSurveyStep(0) : onClose()));
 
     const [isSaving, setIsSaving] = useState(false);
     const [saveError, setSaveError] = useState(null);

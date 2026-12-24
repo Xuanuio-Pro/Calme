@@ -47,7 +47,7 @@ class EducationContentRepository(BaseRepository[EducationContent]):
         if topic:
             query = query.where(EducationContent.topic == topic)
         
-        query = query.order_by(EducationContent.created_at.desc()).offset(offset).limit(limit)
+        query = query.order_by(EducationContent.created_at.desc(), EducationContent.id).offset(offset).limit(limit)
         result = await self.session.execute(query)
         return list(result.scalars().all())
     
@@ -154,7 +154,8 @@ class BookletReadRepository(BaseRepository[BookletRead]):
         existing = result.scalar_one_or_none()
         
         if existing:
-            existing.progress_percent = progress_percent
+            # Re-reading from the first page does not undo progress.
+            existing.progress_percent = max(existing.progress_percent, progress_percent)
             existing.read_at = datetime.utcnow()
             await self.session.commit()
             await self.session.refresh(existing)

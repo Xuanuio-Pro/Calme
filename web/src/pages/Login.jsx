@@ -39,12 +39,12 @@ const Login = ({ onLoginSuccess, onNavigateRegister, onRecovery }) => {
     };
 
     return (
-        <div className="min-h-screen bg-gradient-to-b from-[#EBE9FF] to-[#D6F1FF] flex flex-col items-center justify-center p-6">
+        <div className="h-full overflow-y-auto bg-gradient-to-b from-[#EBE9FF] to-[#D6F1FF] p-6 flex">
             <motion.div
                 initial={{ opacity: 0, y: 20 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.5 }}
-                className="w-full max-w-[380px]"
+                className="w-full max-w-[380px] m-auto"
             >
                 {/* Logo Section */}
                 <div className="flex flex-col items-center mb-8">
@@ -72,13 +72,15 @@ const Login = ({ onLoginSuccess, onNavigateRegister, onRecovery }) => {
                     <form onSubmit={handleSubmit} className="space-y-4">
                         <div>
                             <label className="text-[#363853] text-sm font-bold mb-2 block">
-                                Tên đăng nhập
+                                Tên đăng nhập hoặc email
                             </label>
                             <input
                                 type="text"
                                 value={username}
                                 onChange={(e) => setUsername(e.target.value)}
-                                placeholder="Nhập tên đăng nhập"
+                                placeholder="Nhập tên đăng nhập hoặc email"
+                                autoCapitalize="none"
+                                autoComplete="username"
                                 className="w-full bg-[#F8F9FD] border-2 border-[#EBE9FF] rounded-2xl px-5 py-4 text-[#363853] placeholder:text-gray-400 focus:border-[#96A0DF] focus:outline-none transition-colors text-sm font-medium"
                             />
                         </div>
@@ -117,6 +119,8 @@ const Login = ({ onLoginSuccess, onNavigateRegister, onRecovery }) => {
                     <div className="flex flex-col gap-3 mt-5 text-sm text-[#6C7AC9]">
                         <button onClick={() => onRecovery('forgot')}>Quên mật khẩu?</button>
                         <button onClick={() => onRecovery('resend')}>Gửi lại email xác thực</button>
+                        {/* Only inside the Android app, which provides this channel */}
+                        {window.CalmiApp && <button onClick={() => window.CalmiApp.postMessage('change-server')}>Đổi máy chủ</button>}
                     </div>
 
                     <div className="mt-6 text-center">

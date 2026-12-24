@@ -1,5 +1,6 @@
 // Shared by Axios, streamed chat and voice chat. Vite embeds this at build time.
 export const resolveApiBaseUrl = (configuredUrl, location) => {
+    if (configuredUrl?.trim() === 'same-origin' && location) return location.origin;
     if (configuredUrl?.trim()) return configuredUrl.trim().replace(/\/+$/, '');
     if (!location) return 'http://localhost:8000';
 

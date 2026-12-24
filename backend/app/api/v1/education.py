@@ -12,6 +12,7 @@ from app.core.deps import require_roles
 from app.models.user import User
 from app.schemas.common import api_error, api_response
 from app.schemas.education import (
+    AnswerCheckRequest,
     BookletProgressRequest,
     DailyKindRespondRequest,
     ExerciseSubmitRequest,
@@ -69,6 +70,7 @@ async def list_contents(
     contents_data = [
         {
             "id": c.id,
+            "slug": c.slug,
             "content_type": c.content_type,
             "title": c.title,
             "description": c.description,
@@ -123,6 +125,7 @@ async def get_content_detail(
         return api_response(
             data={
                 "id": result.id,
+                "slug": result.slug,
                 "content_type": result.content_type,
                 "title": result.title,
                 "description": result.description,
@@ -147,6 +150,24 @@ async def get_content_detail(
 # ==========================================
 # EXERCISE ENDPOINTS
 # ==========================================
+
+@router.post(
+    "/exercises/{content_id}/check",
+    summary="Kiểm tra một câu trả lời",
+    description="Cho biết đúng/sai kèm giải thích ngay sau khi học sinh trả lời. Không lưu điểm.",
+)
+async def check_answer(
+    content_id: int,
+    request: AnswerCheckRequest,
+    current_user: StudentUser,
+    db: AsyncSession = Depends(get_db),
+):
+    try:
+        result = await EducationService(db).check_answer(content_id, request.question_id, request.answer)
+    except ContentNotFoundError:
+        raise HTTPException(status_code=404, detail="Không tìm thấy câu hỏi")
+    return api_response(data=result)
+
 
 @router.post(
     "/exercises/{content_id}/submit",
@@ -372,7 +393,9 @@ async def respond_to_daily_message(
             user=current_user,
             response_text=request.response_text,
         )
-        
+        from app.core.cache import cache
+        cache.delete(f"edu:daily:{current_user.id}")
+
         return api_response(
             data={
                 "response_id": result.response_id,
@@ -406,17 +429,11 @@ async def get_learning_history(
     current_user: StudentUser,
     db: AsyncSession = Depends(get_db),
 ):
-    """Lấy lịch sử học tập. (Cached 2 min)"""
-    from app.core.cache import cache
-    cache_key = f"edu:history:{current_user.id}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
-    
+    """Lấy lịch sử học tập và tổng điểm."""
     service = EducationService(db)
     result = await service.get_learning_history(current_user)
     
-    response = api_response(
+    return api_response(
         data={
             "exercises": [
                 {
@@ -453,8 +470,17 @@ async def get_learning_history(
                 }
                 for m in result.minigames
             ],
+            "quiz_levels": [
+                {
+                    "level_id": q.level_id,
+                    "title": q.title,
+                    "stars": q.stars,
+                    "best_score": q.best_score,
+                    "completed_at": q.completed_at.isoformat() if q.completed_at else None,
+                }
+                for q in result.quiz_levels
+            ],
             "total_points": result.total_points,
+            "points": result.points,
         },
     )
-    cache.set(cache_key, response, ttl=120)
-    return response

@@ -4,7 +4,6 @@ Only authenticated students can access these endpoints.
 """
 import json
 import logging
-import sys
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -15,6 +14,7 @@ from starlette.responses import Response
 from app.core.config import AIUnavailableError
 from app.core.database import get_db
 from app.core.deps import require_roles
+from app.core.rate_limit import limiter
 from app.models.user import User
 from app.schemas.chat import (
     EndSessionResponse,
@@ -25,18 +25,13 @@ from app.schemas.chat import (
     SessionListResponse,
 )
 from app.schemas.common import api_error, api_response
-from app.services.chat_service import (
-    ChatService,
+from app.services.chat_service_v2 import (
+    ChatServiceV2,
     SessionEndedError,
     SessionNotFoundError,
     SessionNotOwnedError,
 )
-from app.services.chat_service_v2 import (
-    ChatServiceV2,
-    SessionEndedError as SessionEndedErrorV2,
-    SessionNotFoundError as SessionNotFoundErrorV2,
-    SessionNotOwnedError as SessionNotOwnedErrorV2,
-)
+from app.services.chatbot_service_v2 import ChatbotUnavailableError
 
 router = APIRouter(prefix="/chat", tags=["Chat - AI Psychological Chatbot"])
 logger = logging.getLogger(__name__)
@@ -71,7 +66,7 @@ async def create_session(
     - Chỉ học sinh được phép sử dụng
     - Mỗi học sinh có thể có nhiều phiên chat
     """
-    service = ChatService(db)
+    service = ChatServiceV2(db)
     result = await service.create_session(current_user)
     
     return api_response(
@@ -96,14 +91,8 @@ async def list_sessions(
     offset: int = Query(default=0, ge=0),
     db: AsyncSession = Depends(get_db),
 ):
-    """Lấy danh sách phiên chat của học sinh. (Cached 2 min)"""
-    from app.core.cache import cache
-    cache_key = f"chat:{current_user.id}:sessions:{limit}:{offset}"
-    cached = cache.get(cache_key)
-    if cached is not None:
-        return cached
-    
-    service = ChatService(db)
+    """Lấy danh sách phiên chat của học sinh."""
+    service = ChatServiceV2(db)
     result = await service.list_sessions(current_user, limit, offset)
     
     sessions_data = [
@@ -117,14 +106,12 @@ async def list_sessions(
         for s in result.sessions
     ]
     
-    response = api_response(
+    return api_response(
         data={
             "sessions": sessions_data,
             "total": result.total,
         },
     )
-    cache.set(cache_key, response, ttl=120)
-    return response
 
 
 # ==========================================
@@ -153,8 +140,9 @@ async def send_message(
     3. Tạo phản hồi AI
     4. Trả về kết quả với các đề xuất hành động
     """
-    service = ChatService(db)
-    
+    limiter.hit(f"chat:{current_user.id}", 20, 60)
+    service = ChatServiceV2(db)
+
     try:
         result = await service.send_message(
             session_id=session_id,
@@ -193,84 +181,22 @@ async def send_message(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=AI_UNAVAILABLE,
         )
-
-
-@router.post(
-    "/sessions/{session_id}/messages/stream",
-    summary="Gửi tin nhắn (Streaming)",
-    description="Gửi tin nhắn và nhận phản hồi từ AI theo realtime streaming.",
-)
-async def send_message_stream(
-    session_id: int,
-    request: MessageCreateRequest,
-    current_user: StudentUser,
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Gửi tin nhắn và stream response từ AI.
-    
-    Response format: Server-Sent Events (SSE)
-    - Mỗi chunk là JSON object với type và content
-    - type=token: text chunk
-    - type=done: metadata cuối cùng (actions, summary)
-    - type=error: lỗi
-    """
-    service = ChatService(db)
-    
-    async def event_generator():
-        try:
-            async for chunk in service.send_message_stream(
-                session_id=session_id,
-                user=current_user,
-                content=request.content,
-            ):
-                # Format as SSE
-                yield f"data: {json.dumps(chunk)}\n\n"
-        
-        except SessionNotFoundError:
-            error_data = {"type": "error", "content": "Session not found"}
-            yield f"data: {json.dumps(error_data)}\n\n"
-        except SessionNotOwnedError:
-            error_data = {"type": "error", "content": "Forbidden"}
-            yield f"data: {json.dumps(error_data)}\n\n"
-        except SessionEndedError:
-            error_data = {"type": "error", "content": "Session ended"}
-            yield f"data: {json.dumps(error_data)}\n\n"
-        except AIUnavailableError:
-            error_data = {"type": "error", "content": AI_UNAVAILABLE}
-            yield f"data: {json.dumps(error_data)}\n\n"
-        except Exception:
-            logger.exception("Chat stream failed for session %s", session_id)
-            error_data = {"type": "error", "content": CHAT_FAILED}
-            yield f"data: {json.dumps(error_data)}\n\n"
-    
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-        }
-    )
+    except ChatbotUnavailableError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=CHAT_FAILED,
+        )
 
 
 @router.post(
     "/sessions/{session_id}/messages/stream-v2",
-    summary="Gửi tin nhắn (Streaming V2 - Optimized)",
+    summary="Gửi tin nhắn (Streaming)",
     description="""
-    **PHIÊN BẢN TỐI ƯU** - AI risk detection thông minh + streaming nhanh.
-
-    Tối ưu:
-    - AI risk detection (gpt-4.1-nano) - phân tích context thay vì keyword matching
-    - AsyncOpenAI trực tiếp (không qua LangChain)
-    - Streaming bắt đầu ngay lập tức
-    - TRUE STREAMING: mỗi token được gửi ngay lập tức
-
-    Response format: Server-Sent Events (SSE)
-    - type=user_message_saved: user message ID đã lưu
-    - type=token: text chunk từ AI
-    - type=done: metadata cuối (actions, risk_level, ai_message_id)
-    - type=error: lỗi
+    Server-Sent Events, mỗi event là một JSON có type và content:
+    - type=typing: đang xử lý
+    - type=token: một đoạn chữ của AI
+    - type=done: kết thúc (risk_level, recommended_actions, ID tin nhắn)
+    - type=error: AI_UNAVAILABLE, CHAT_FAILED hoặc lỗi phiên chat
     """,
 )
 async def send_message_stream_v2(
@@ -279,15 +205,7 @@ async def send_message_stream_v2(
     current_user: StudentUser,
     db: AsyncSession = Depends(get_db),
 ):
-    """
-    OPTIMIZED: Gửi tin nhắn và stream response từ AI.
-
-    Improvements over V1:
-    - AI risk detection với gpt-4.1-nano (context-aware, không dùng keyword)
-    - Direct OpenAI streaming (no LangChain overhead)
-    - Conversation memory via DB summary (efficient)
-    - TRUE token-by-token streaming with immediate flush
-    """
+    limiter.hit(f"chat:{current_user.id}", 20, 60)
     service = ChatServiceV2(db)
 
     async def event_generator():
@@ -303,13 +221,13 @@ async def send_message_stream_v2(
                 # Force flush by yielding empty string (signals to ASGI server)
                 # This helps ensure each token is sent immediately
 
-        except SessionNotFoundErrorV2:
+        except SessionNotFoundError:
             error_data = {"type": "error", "content": "Session not found"}
             yield f"data: {json.dumps(error_data)}\n\n"
-        except SessionNotOwnedErrorV2:
+        except SessionNotOwnedError:
             error_data = {"type": "error", "content": "Forbidden"}
             yield f"data: {json.dumps(error_data)}\n\n"
-        except SessionEndedErrorV2:
+        except SessionEndedError:
             error_data = {"type": "error", "content": "Session ended"}
             yield f"data: {json.dumps(error_data)}\n\n"
         except AIUnavailableError:
@@ -355,7 +273,7 @@ async def list_messages(
     - Có phân trang
     - Sắp xếp theo thời gian tạo
     """
-    service = ChatService(db)
+    service = ChatServiceV2(db)
     
     try:
         result = await service.list_messages(
@@ -418,7 +336,7 @@ async def end_session(
     - Không thể gửi thêm tin nhắn
     - Vẫn có thể xem lịch sử
     """
-    service = ChatService(db)
+    service = ChatServiceV2(db)
     
     try:
         result = await service.end_session(

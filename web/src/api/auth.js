@@ -1,4 +1,4 @@
-import apiClient, { endSession, startSession } from './client';
+import apiClient, { endSession, startSession } from './client.js';
 export const authAPI = {
     login: (identifier, password) => apiClient.post('/api/v1/auth/login', { identifier, password }),
     getMe: () => apiClient.get('/api/v1/auth/me'),
@@ -16,4 +16,9 @@ export const getCurrentUser = () => {
 };
 export const setAuthTokens = startSession;
 export const setCurrentUser = user => localStorage.setItem('user', JSON.stringify(user));
+/** Merge changes into the signed-in user and tell the open screens. */
+export function updateCurrentUser(changes) {
+    setCurrentUser({ ...getCurrentUser(), ...changes });
+    window.dispatchEvent(new Event('calmi:user-changed'));
+}
 export default authAPI;

@@ -3,7 +3,7 @@ Schemas for Module 1 - Anonymous Reporting.
 Pydantic DTOs for reports, destinations, AI analysis.
 """
 from datetime import datetime
-from typing import Any, Literal
+from typing import Literal
 
 from pydantic import BaseModel, Field, EmailStr, model_validator
 
@@ -50,7 +50,7 @@ class DestinationInput(BaseModel):
     def validate_destination(self):
         values = {"INTERNAL_USER": self.destination_user_id, "SUPPORT_ORG": self.destination_support_org_id, "EMAIL": self.destination_email}
         if not values[self.destination_type] or sum(v is not None for v in values.values()) != 1:
-            raise ValueError("Moi diem den phai co dung mot nguoi/to chuc/email tuong ung")
+            raise ValueError("Mỗi nơi nhận phải có đúng một người, tổ chức hoặc email")
         return self
 
 
@@ -114,6 +114,8 @@ class ReportCreate(BaseModel):
         max_length=10,
         description="List of destinations to send report",
     )
+    include_school: bool = Field(
+        False, description="Also send to the school's admins (always done when destinations is empty)")
     is_anonymous: bool = Field(True, description="Submit anonymously")
 
 
@@ -126,9 +128,20 @@ class ReportStudentRead(BaseModel):
     severity_level: str
     ai_guidance: str | None = None
     submitted_at: datetime
+    # Newest note a handler shared with the student.
+    latest_reply: str | None = None
+    latest_reply_at: datetime | None = None
 
     class Config:
         from_attributes = True
+
+
+class StudentHistoryItem(BaseModel):
+    """A status change as the reporter sees it; note is null unless it was shared."""
+    from_status: str | None = None
+    to_status: str
+    note: str | None = None
+    changed_at: datetime
 
 
 class ReportStudentDetail(BaseModel):
@@ -142,7 +155,10 @@ class ReportStudentDetail(BaseModel):
     severity_level: str
     ai_guidance: str | None = None
     submitted_at: datetime
+    is_anonymous: bool = True
     attachments: list[AttachmentRead] = []
+    recipients: list[str] = []
+    history: list[StudentHistoryItem] = []
 
     class Config:
         from_attributes = True
@@ -155,7 +171,7 @@ class ReportCreateResponse(BaseModel):
     severity_level: str
     ai_guidance: str | None = None
     delivery_status: str = "PENDING"
-    message: str = "Bao cao da duoc luu"
+    message: str = "Báo cáo đã được lưu"
 
 
 # ============================================
@@ -171,25 +187,7 @@ class ReportReceiverRead(BaseModel):
     severity_level: str
     submitted_at: datetime
     school_id: int | None = None
-    # Never expose reporter identity
-
-    class Config:
-        from_attributes = True
-
-
-class ReportReceiverDetail(BaseModel):
-    """Detailed report for receiver view (anonymized)."""
-    id: int
-    incident_type: IncidentTypeRead
-    title: str | None = None
-    content: str
-    location_text: str | None = None
-    status: str
-    severity_level: str
-    submitted_at: datetime
-    school_id: int | None = None
-    attachments: list[AttachmentRead] = []
-    # Never expose reporter identity
+    # Lists never carry the reporter; see ReportService.receiver_detail for the detail view.
 
     class Config:
         from_attributes = True
@@ -200,33 +198,11 @@ class ReportReceiverDetail(BaseModel):
 # ============================================
 
 class ReportStatusUpdate(BaseModel):
-    """Request to update report status."""
-    to_status: str = Field(
-        ...,
-        description="NEW, IN_PROGRESS, RESOLVED, CLOSED",
-    )
+    """Move a report to a new status, or add a note by repeating the current one."""
+    to_status: Literal["NEW", "IN_PROGRESS", "RESOLVED", "CLOSED"]
     note: str | None = Field(None, max_length=1000)
+    share_note: bool = Field(False, description="Show the note to the student who reported")
 
 
-class StatusHistoryRead(BaseModel):
-    """Status change history entry."""
-    from_status: str | None
-    to_status: str
-    note: str | None = None
-    changed_at: datetime
-
-    class Config:
-        from_attributes = True
-
-
-# ============================================
-# QUERY/FILTER SCHEMAS
-# ============================================
-
-class ReportFilterParams(BaseModel):
-    """Query params for filtering reports."""
-    status: str | None = None
-    severity_level: str | None = None
-    incident_type_id: int | None = None
-    from_date: datetime | None = None
-    to_date: datetime | None = None
+class ReportAssign(BaseModel):
+    user_id: int

@@ -1,36 +1,19 @@
-# Stage 1: Build
-FROM node:20-alpine AS builder
+# Stage 1: build
+FROM node:24-alpine AS builder
 WORKDIR /app
-
-# Copy package files
 COPY package*.json ./
-
-# Install dependencies with cache mount
-RUN --mount=type=cache,target=/root/.npm \
-    npm ci --prefer-offline --no-audit
-
-# Copy source files
+RUN --mount=type=cache,target=/root/.npm npm ci --prefer-offline --no-audit
 COPY . .
-
-# Build with NODE_ENV=production for optimizations
-ENV NODE_ENV=production
-ARG VITE_API_BASE_URL
-ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+# "same-origin": the app calls the address it was loaded from (nginx below forwards /api).
+ARG VITE_API_BASE_URL=same-origin
+ENV NODE_ENV=production VITE_API_BASE_URL=$VITE_API_BASE_URL
 RUN npm run build
 
-# Stage 2: Serve
-FROM node:20-alpine
-WORKDIR /app
-
-# Copy built files
-COPY --from=builder /app/dist ./dist
-COPY --from=builder /app/package.json ./
-
-# Install serve and curl for healthcheck
-RUN npm install -g serve@14.2.6 && apk add --no-cache curl
-
+# Stage 2: serve
+FROM nginx:1.28-alpine
+ENV API_UPSTREAM=http://api:8000
+COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
+COPY --from=builder /app/dist /usr/share/nginx/html
 EXPOSE 3000
-HEALTHCHECK --interval=30s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -f http://localhost:3000 || exit 1
-
-CMD ["serve", "-s", "dist", "-l", "tcp://0.0.0.0:3000"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+    CMD wget -q -O /dev/null http://127.0.0.1:3000/ || exit 1

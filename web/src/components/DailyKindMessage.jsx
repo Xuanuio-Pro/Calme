@@ -6,13 +6,14 @@ import { getDailyMessage, respondToDailyMessage } from '../services/educationSer
  * Daily Kind Message Component
  * Hiển thị lời nhắn tích cực mỗi ngày và cho phép học sinh phản hồi
  */
-const DailyKindMessage = ({ variant = 'full' }) => {
+const DailyKindMessage = () => {
     const [message, setMessage] = useState(null);
     const [loading, setLoading] = useState(true);
     const [showResponse, setShowResponse] = useState(false);
     const [responseText, setResponseText] = useState('');
     const [submitting, setSubmitting] = useState(false);
     const [submitted, setSubmitted] = useState(false);
+    const [error, setError] = useState('');
     const fetchedRef = useRef(false);
 
     useEffect(() => {
@@ -25,7 +26,7 @@ const DailyKindMessage = ({ variant = 'full' }) => {
         setLoading(true);
         const data = await getDailyMessage();
         setMessage(data);
-        setSubmitted(data.hasResponded);
+        setSubmitted(!!data?.hasResponded);
         setLoading(false);
     };
 
@@ -33,12 +34,15 @@ const DailyKindMessage = ({ variant = 'full' }) => {
         if (!responseText.trim()) return;
 
         setSubmitting(true);
+        setError('');
         const result = await respondToDailyMessage(responseText);
         setSubmitting(false);
 
         if (result.success) {
             setSubmitted(true);
             setShowResponse(false);
+        } else {
+            setError(result.error || 'Chưa gửi được. Bạn thử lại nhé.');
         }
     };
 
@@ -53,38 +57,6 @@ const DailyKindMessage = ({ variant = 'full' }) => {
 
     if (!message) return null;
 
-    // Compact variant for Home page
-    if (variant === 'compact') {
-        return (
-            <motion.div
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="bg-gradient-to-br from-[#A7F3D0] to-[#6EE7B7] rounded-[24px] p-5 relative overflow-hidden"
-            >
-                <div className="absolute top-[-20px] right-[-20px] text-6xl opacity-20">💚</div>
-                <div className="relative z-10">
-                    <p className="text-[#065F46] text-sm font-medium leading-relaxed">
-                        "{message.message}"
-                    </p>
-                    {!submitted && (
-                        <button
-                            onClick={() => setShowResponse(true)}
-                            className="mt-3 text-xs font-bold text-[#065F46] underline decoration-dotted"
-                        >
-                            Chia sẻ điều tốt bạn đã làm →
-                        </button>
-                    )}
-                    {submitted && (
-                        <div className="mt-3 flex items-center gap-1 text-xs text-[#065F46]/70">
-                            <span>✓</span> Bạn đã chia sẻ
-                        </div>
-                    )}
-                </div>
-            </motion.div>
-        );
-    }
-
-    // Full variant with response form
     return (
         <motion.div
             initial={{ opacity: 0, y: 10 }}
@@ -137,8 +109,10 @@ const DailyKindMessage = ({ variant = 'full' }) => {
                                 onChange={(e) => setResponseText(e.target.value)}
                                 placeholder="Hôm nay mình đã giúp bạn cùng lớp làm bài..."
                                 className="w-full p-4 rounded-2xl border-2 border-[#065F46]/20 bg-white/80 text-[#065F46] placeholder:text-[#065F46]/50 resize-none focus:outline-none focus:border-[#065F46]"
+                                maxLength={500}
                                 rows={3}
                             />
+                            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
                             <div className="flex gap-2">
                                 <button
                                     onClick={() => setShowResponse(false)}

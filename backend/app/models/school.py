@@ -4,7 +4,7 @@ Moi truong co the co nhieu lop va nhieu nguoi dung.
 """
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, String, Text
+from sqlalchemy import BigInteger, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin
@@ -30,6 +30,10 @@ class School(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     code: Mapped[str | None] = mapped_column(String(50), unique=True, nullable=True)
+    # Members join with this code; the database generates it (see migration 004).
+    invite_code: Mapped[str] = mapped_column(
+        String(16), unique=True, nullable=False, server_default=text("new_invite_code()"),
+    )
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
     province: Mapped[str | None] = mapped_column(String(100), nullable=True)
     district: Mapped[str | None] = mapped_column(String(100), nullable=True)

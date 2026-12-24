@@ -15,19 +15,16 @@ email-validator==2.3.0
 
 # Authentication
 bcrypt==5.0.0
-python-jose[cryptography]==3.5.0
+PyJWT==2.15.1
 
 # Image Processing (Identity Firewall)
-Pillow==12.3.0
+Pillow==13.0.0
 
 # Utilities
 python-multipart==0.0.32
 
 # AI Services
 openai==3.31.0
-langchain-openai==1.7.2
-langchain==1.4.6
-langchain-classic==1.0.8
 
 # Email Services
 resend==2.49.1

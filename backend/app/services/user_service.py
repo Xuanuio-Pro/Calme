@@ -38,7 +38,7 @@ class UserService:
             await self.session.commit()
         except IntegrityError:
             await self.session.rollback()
-            raise ValueError("Username/email da ton tai hoac du lieu lien ket khong hop le")
+            raise ValueError("Tên đăng nhập hoặc email đã tồn tại, hoặc dữ liệu liên kết không hợp lệ")
         return await self.get_user(user.id)
 
     async def update_user(self, user_id: int, data: UserUpdate):
@@ -71,7 +71,7 @@ class UserService:
             await self.session.commit()
         except IntegrityError:
             await self.session.rollback()
-            raise ValueError("Username/email da ton tai hoac du lieu lien ket khong hop le")
+            raise ValueError("Tên đăng nhập hoặc email đã tồn tại, hoặc dữ liệu liên kết không hợp lệ")
         return await self.get_user(user_id)
 
     async def list_users_by_school(self, school_id, role_id=None, skip=0, limit=100):

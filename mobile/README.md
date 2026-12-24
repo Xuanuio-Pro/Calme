@@ -1,17 +1,24 @@
-# calmi
+# Calmi Android
 
-Calmi
+WebView bọc web Calmi. Cách cài và nối máy chủ: xem [README gốc](../README.md#cài-app-android-apk).
 
-## Getting Started
+```bash
+flutter pub get
+flutter analyze && flutter test
+flutter build apk --release
+```
 
-This project is a starting point for a Flutter application.
+## Ký bản release
 
-A few resources to get you started if this is your first Flutter project:
+Gradle đọc `key.properties` tại đường dẫn trong biến môi trường `CALMI_KEY_PROPERTIES`, hoặc tại `android/key.properties`. Không có file này thì bản release được ký bằng khóa debug của máy build.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+```properties
+storeFile=calmi-release.jks
+storePassword=...
+keyAlias=calmi
+keyPassword=...
+```
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+`storeFile` tính từ thư mục chứa `key.properties`. **Sao lưu cả hai file ở nơi an toàn, không commit.** Mất khóa thì không phát hành được bản cập nhật cài đè lên bản cũ; người dùng phải gỡ app rồi cài lại.
+
+Mỗi bản mới tăng số sau dấu `+` ở `version` trong `pubspec.yaml`.
