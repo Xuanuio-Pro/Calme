@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import raiseload, joinedload
 from sqlalchemy.exc import IntegrityError
 from app.core.config import get_settings
+from app.core.deps import school_is_open
 from app.core.security import create_access_token, create_refresh_token, decode_refresh_token, hash_password, verify_password
 from app.models.user import User
 from app.models.auth import AuthRefreshToken
@@ -121,6 +122,8 @@ class AuthService:
             raise InvalidCredentialsError("Sai tên đăng nhập hoặc mật khẩu")
         if user.status != "ACTIVE":
             raise UserNotActiveError("Tài khoản đã bị khóa")
+        if not await self.session.scalar(select(User.id).where(User.id == user.id, school_is_open())):
+            raise UserNotActiveError("Trường của bạn đang tạm ngừng sử dụng Calmi")
         if settings.REQUIRE_EMAIL_VERIFICATION and not user.is_email_verified:
             raise UserNotActiveError("Vui lòng xác thực email trước khi đăng nhập")
         user.last_login_at = utcnow()
@@ -137,7 +140,7 @@ class AuthService:
             raise InvalidTokenError("Refresh token khong hop le")
         # All sensitive mutations lock the user before changing session rows.
         user = (await self.session.execute(self.user_query().where(
-            User.id == uid, User.status == "ACTIVE", User.deleted_at.is_(None)
+            User.id == uid, User.status == "ACTIVE", User.deleted_at.is_(None), school_is_open()
         ).with_for_update(of=User))).scalar_one_or_none()
         if not user or (settings.REQUIRE_EMAIL_VERIFICATION and not user.is_email_verified):
             raise InvalidTokenError("Tai khoan khong the lam moi phien")

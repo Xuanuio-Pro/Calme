@@ -4,6 +4,7 @@ Router cho Schools - API endpoints lien quan den truong hoc.
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import audit
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.user import User
@@ -75,6 +76,7 @@ async def create_school(
     if role_code(actor) != "SYSTEM_ADMIN":
         raise HTTPException(403, "Chỉ quản trị hệ thống được tạo trường")
     try:
+        audit(service.session, actor, "school.create", data.name)
         school = await service.create_school(data)
         return api_response(
             data=SchoolRead.model_validate(school),
@@ -98,6 +100,10 @@ async def update_school(
     """Cap nhat thong tin truong."""
     require_admin(actor)
     require_school(actor, school_id)
+    if role_code(actor) != "SYSTEM_ADMIN" and {"status", "code"} & data.model_fields_set:
+        raise HTTPException(403, "Chỉ Admin hệ thống được khóa trường hoặc đổi mã định danh")
+    audit(service.session, actor, "school.update", data.name, school_id=school_id,
+          detail={"ACTIVE": "Mở khóa trường", "INACTIVE": "Khóa trường"}.get(data.status))
     school = await service.update_school(school_id, data)
     if not school:
         raise HTTPException(

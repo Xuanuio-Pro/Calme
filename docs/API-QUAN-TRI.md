@@ -81,7 +81,7 @@ Theo `school_id`, `from`, `to`; bỏ qua `grade`, `class_id`.
 ```json
 [{"type": "NEGATIVE_RISE", "level": "high", "scope": "3C", "title": "Cảm xúc tiêu cực tăng ở lớp 3C", "detail": "..."}]
 ```
-`type`: `NEGATIVE_RISE`, `AVERAGE_DROP`, `LOW_PARTICIPATION`, `LETTER_RISE`. `level`: `high` hoặc `medium`. Tính trực tiếp theo 14 ngày gần nhất, không lưu.
+`type`: `NEGATIVE_RISE`, `AVERAGE_DROP`, `LOW_PARTICIPATION`, `LETTER_RISE`. `level`: `high` hoặc `medium`. Tính trực tiếp từ dữ liệu 21 ngày gần nhất (thư: 35 ngày), không lưu. Không kèm `school_id` thì Admin chỉ thấy cảnh báo mức trường.
 
 ### `GET /dashboard/students?q=&grade=&class_id=&from=&to=&skip=&limit=`
 ```json
@@ -97,7 +97,7 @@ Bản PDF do web làm bằng khổ in của trình duyệt (`window.print()` v�
 ## Nhập học sinh từ Excel (`SCHOOL_ADMIN`, `SYSTEM_ADMIN`)
 
 - `GET /manage/students/template`: file `.xlsx` mẫu, cột `Họ và tên`, `Giới tính`, `Lớp`, `Tên đăng nhập` (cột cuối có thể để trống).
-- `POST /manage/students/import?school_id=&dry_run=true`, multipart `file` (tối đa 500 dòng). Có một dòng lỗi thì không tạo tài khoản nào.
+- `POST /manage/students/import?school_id=&dry_run=true`, multipart `file` (tối đa 500 dòng). Có một dòng lỗi thì không tạo tài khoản nào. Tạo nhiều tài khoản mất tới khoảng một phút, web cần đặt `timeout` ít nhất 120 giây.
 ```json
 {"valid": 30, "created": 0, "errors": [{"row": 4, "message": "Không có lớp 9Z trong trường"}],
  "accounts": [{"full_name": "...", "class_name": "2A", "username": "...", "password": "..."}]}

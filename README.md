@@ -70,7 +70,13 @@ Muốn có thêm dữ liệu mẫu (trường, tài khoản demo, nội dung h�
 docker compose exec api python db_init.py --seed
 ```
 
-Seed tạo các tài khoản sau, cùng mật khẩu `Password123!`. Chỉ dùng ở môi trường dev.
+Dữ liệu demo cho buổi thí điểm (PTIT School, khối 1 đến 5, học sinh lớp 2A và 3C, mật khẩu ngẫu nhiên in ra một lần):
+
+```bash
+docker compose exec api python seed_ptit_demo.py
+```
+
+Lệnh `--seed` ở trên tạo các tài khoản sau, cùng mật khẩu `Password123!`. Chỉ dùng ở môi trường dev.
 
 | Tài khoản | Vai trò | Thấy gì trong app |
 | --- | --- | --- |

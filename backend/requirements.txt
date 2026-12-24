@@ -29,3 +29,6 @@ openai==3.31.0
 # Email Services
 resend==2.49.1
 httpx[http2]==0.28.1
+
+# Excel import and export
+openpyxl==3.1.5
