@@ -1,5 +1,5 @@
 """
-Context-aware risk detection with OpenAI, falling back to the keyword rules.
+Context-aware risk detection with AI, falling back to the keyword rules.
 
 A provider failure must never turn a cry for help into "LOW risk", so every error path uses
 the rule-based detector instead of a fixed answer.
@@ -8,7 +8,7 @@ import json
 import logging
 from dataclasses import dataclass
 
-from app.core.openai_client import quick_chat_completion
+from app.core.openai_client import describe_ai_error, quick_chat_completion
 from app.schemas.chat import RecommendedAction, RiskLevel, RiskType
 from app.services.risk_detector_service import get_risk_detector
 
@@ -113,8 +113,8 @@ class AIRiskDetectorService:
                 response_format={"type": "json_object"},
             )
             return parse_risk(raw)
-        except Exception:
-            logger.exception("AI risk detection failed; using keyword rules")
+        except Exception as exc:
+            logger.error("AI risk detection failed: %s; using keyword rules", describe_ai_error(exc))
             return detect_with_rules(text)
 
 

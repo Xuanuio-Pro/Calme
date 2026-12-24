@@ -19,11 +19,13 @@ const Select = ({ value, onChange, options, label, placeholder }) => (
 const useClasses = schoolId => useLoad(
     () => (schoolId ? manageAPI.classes(schoolId).then(r => r.data || []) : Promise.resolve([])), [schoolId]);
 
-const CreateSheet = ({ open, system, schoolId, schools, organizations, onClose, onCreated }) => {
+const Gender = ({value,onChange}) => <Field label="Giới tính"><Select value={value} placeholder="Chưa cập nhật" options={['Nam','Nữ','Khác'].map(g=>[g,g])} onChange={onChange}/></Field>;
+
+export const CreateSheet = ({ student=false, open, system, schoolId, schools, organizations, onClose, onCreated }) => {
     const [form, setForm] = useState(NEW_MEMBER);
     const { busy, error, setError, run } = useAction();
     const set = key => value => { setForm(prev => ({ ...prev, [key]: value })); setError(''); };
-    useEffect(() => { if (open) { setForm(NEW_MEMBER); setError(''); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+    useEffect(() => { if (open) { setForm(student ? {...NEW_MEMBER,role:'STUDENT'} : NEW_MEMBER); setError(''); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
     const targetSchool = system ? form.school_id : schoolId;
     const classes = useClasses(form.role === 'STUDENT' ? targetSchool : null);
     const roles = system ? Object.keys(ROLES) : SCHOOL_ROLES;
@@ -34,6 +36,7 @@ const CreateSheet = ({ open, system, schoolId, schools, organizations, onClose, 
             const data = { role: form.role, full_name: form.full_name.trim(), username: form.username.trim(), email: form.email.trim(), password: form.password };
             if (SCHOOL_ROLES.includes(form.role) || form.role === 'SCHOOL_ADMIN') data.school_id = Number(targetSchool) || '';
             if (form.role === 'ORGANIZATION') data.support_org_id = Number(form.support_org_id) || '';
+            if (form.role === 'STUDENT' && form.gender) data.gender = form.gender;
             if (form.role === 'STUDENT') data.class_id = Number(form.class_id) || '';
             if (['TEACHER', 'COUNSELOR'].includes(form.role)) data.position = form.position.trim();
             await manageAPI.createMember(data);
@@ -44,7 +47,9 @@ const CreateSheet = ({ open, system, schoolId, schools, organizations, onClose, 
     return (
         <Sheet open={open} title="Tạo tài khoản" onClose={onClose}>
             <form onSubmit={submit} className="space-y-4">
-                <Field label="Vai trò"><Select value={form.role} onChange={set('role')} options={roles.map(r => [r, ROLES[r]])} /></Field>
+                {!student && <Field label="Vai trò"><Select value={form.role} onChange={set('role')} options={roles.map(r => [r, ROLES[r]])} /></Field>}
+                {form.role==='STUDENT' && <Gender value={form.gender} onChange={set('gender')}/>}
+                <ListState error={classes.error} onRetry={classes.reload}/>
                 {system && [...SCHOOL_ROLES, 'SCHOOL_ADMIN'].includes(form.role) && (
                     <Field label="Trường"><Select value={form.school_id} onChange={v => setForm(p => ({ ...p, school_id: v, class_id: '' }))} placeholder="Chọn trường…" options={schools.map(s => [s.id, s.name])} /></Field>
                 )}
@@ -66,14 +71,14 @@ const CreateSheet = ({ open, system, schoolId, schools, organizations, onClose, 
     );
 };
 
-const EditSheet = ({ member, self, system, onClose, onSaved }) => {
+export const EditSheet = ({ student=false, member, self, system, onClose, onSaved }) => {
     const [form, setForm] = useState({});
     const [password, setPassword] = useState('');
     const [confirm, setConfirm] = useState(null);
     const { busy, error, setError, run } = useAction();
     useEffect(() => {
         if (!member) return;
-        setForm({ full_name: member.full_name, role: member.role, class_id: member.class_id || '', position: member.position || '' });
+        setForm({ gender:member.gender || '', full_name: member.full_name, role: member.role, class_id: member.class_id || '', position: member.position || '' });
         setPassword('');
         setError('');
     }, [member]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -89,6 +94,7 @@ const EditSheet = ({ member, self, system, onClose, onSaved }) => {
         event.preventDefault();
         const data = {};
         if (form.full_name.trim() !== member.full_name) data.full_name = form.full_name.trim();
+        if (form.role==='STUDENT' && form.gender !== (member.gender || '')) data.gender = form.gender || null;
         if (form.role !== member.role) data.role = form.role;
         if (form.role === 'STUDENT' && Number(form.class_id || 0) !== (member.class_id || 0)) data.class_id = Number(form.class_id) || null;
         if (['TEACHER', 'COUNSELOR'].includes(form.role) && form.position.trim() !== (member.position || '')) data.position = form.position.trim() || null;
@@ -104,15 +110,17 @@ const EditSheet = ({ member, self, system, onClose, onSaved }) => {
                     <div className="space-y-5">
                         <dl className="grid grid-cols-[auto,1fr] gap-x-4 gap-y-1 text-sm">
                             <dt className="text-gray-500">Đăng nhập</dt><dd className="break-all">{member.username}</dd>
-                            <dt className="text-gray-500">Email</dt><dd className="break-all">{member.email || 'Chưa có'}</dd>
+                            {!student && <><dt className="text-gray-500">Email</dt><dd className="break-all">{member.email || 'Chưa có'}</dd>
                             {(member.school_name || member.organization_name) && <><dt className="text-gray-500">Thuộc</dt><dd>{member.school_name || member.organization_name}</dd></>}
-                            <dt className="text-gray-500">Dùng gần nhất</dt><dd>{formatDateTime(member.last_login_at) || 'Chưa đăng nhập'}</dd>
+                            <dt className="text-gray-500">Dùng gần nhất</dt><dd>{formatDateTime(member.last_login_at) || 'Chưa đăng nhập'}</dd></>}
                         </dl>
                         {!editable ? <Notice>{self ? 'Đây là tài khoản của bạn. Hãy sửa ở mục Tài khoản.' : 'Chỉ quản trị hệ thống được sửa tài khoản quản trị.'}</Notice> : (
                             <>
                                 <form onSubmit={submit} className="space-y-4">
                                     <Field label="Họ và tên"><input className={inputClass} required minLength={2} maxLength={100} value={form.full_name || ''} onChange={e => set('full_name')(e.target.value)} /></Field>
-                                    <Field label="Vai trò"><Select value={form.role} onChange={set('role')} options={roles.map(r => [r, ROLES[r]])} /></Field>
+                                    {!student && <Field label="Vai trò"><Select value={form.role} onChange={set('role')} options={roles.map(r => [r, ROLES[r]])} /></Field>}
+                                    {form.role==='STUDENT' && <Gender value={form.gender} onChange={set('gender')}/>}
+                                    <ListState error={classes.error} onRetry={classes.reload}/>
                                     {form.role === 'STUDENT' && member.school_id && <Field label="Lớp"><Select value={form.class_id} onChange={set('class_id')} placeholder="Chưa xếp lớp" options={(classes.data || []).map(c => [c.id, c.name])} /></Field>}
                                     {['TEACHER', 'COUNSELOR'].includes(form.role) && <Field label="Chức vụ"><input className={inputClass} maxLength={100} value={form.position} onChange={e => set('position')(e.target.value)} /></Field>}
                                     <Button type="submit" className="w-full" busy={busy === 'save'}>Lưu thay đổi</Button>

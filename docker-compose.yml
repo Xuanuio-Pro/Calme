@@ -9,7 +9,7 @@
 #   BIND_ADDRESS=0.0.0.0
 #   PUBLIC_WEB_URL=http://<this computer's IP>:13000
 #
-# Other optional variables: OPENAI_API_KEY, API_PORT, WEB_PORT, POSTGRES_PASSWORD, SECRET_KEY,
+# Other optional variables: AI_PROVIDER and keys (see README), API_PORT, WEB_PORT, POSTGRES_PASSWORD, SECRET_KEY,
 # EMAIL_ENABLED, RESEND_API_KEY, EMAIL_FROM.
 services:
   db:
@@ -37,7 +37,17 @@ services:
       SECRET_KEY: ${SECRET_KEY:-local-development-only-secret-key-0000}
       PUBLIC_WEB_URL: ${PUBLIC_WEB_URL:-http://localhost:${WEB_PORT:-13000}}
       CORS_ORIGINS: http://localhost:${WEB_PORT:-13000},http://127.0.0.1:${WEB_PORT:-13000}
+      AI_PROVIDER: ${AI_PROVIDER:-auto}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6-luna}
+      OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-none}
+      OPENAI_REALTIME_MODEL: ${OPENAI_REALTIME_MODEL:-gpt-realtime-2.1-mini}
+      OPENAI_TRANSCRIBE_MODEL: ${OPENAI_TRANSCRIBE_MODEL:-gpt-transcribe}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.1-flash-lite}
+      CUSTOM_AI_BASE_URL: ${CUSTOM_AI_BASE_URL:-}
+      CUSTOM_AI_API_KEY: ${CUSTOM_AI_API_KEY:-}
+      CUSTOM_AI_MODEL: ${CUSTOM_AI_MODEL:-}
       EMAIL_ENABLED: ${EMAIL_ENABLED:-false}
       RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-Calmi <onboarding@resend.dev>}

@@ -39,9 +39,11 @@ Cập nhật: 18/10/2026. Phạm vi đợt này là xác thực, phân quyền, 
 | --- | --- |
 | STUDENT | Hồ sơ/thông báo của mình; báo cáo và file do mình gửi; dữ liệu lớp/trường của mình |
 | TEACHER / COUNSELOR | Dữ liệu trường mình; báo cáo/file được gửi đích danh trong trường mình |
-| SCHOOL_ADMIN | Quản lý user cấp dưới, lớp, liên hệ thuộc trường; nhận báo cáo mặc định của trường. Không có quyền đọc mọi file của mọi trường |
+| SCHOOL_ADMIN | Quản lý user cấp dưới, lớp, liên hệ thuộc trường; nhận báo cáo mặc định của trường; dashboard và xuất báo cáo của trường mình. Không có quyền đọc mọi file của mọi trường |
 | ORGANIZATION | Báo cáo/file gửi đến đúng `support_org_id` đang hoạt động |
-| SYSTEM_ADMIN | Quản lý tài khoản/quyền/trường/cấu hình toàn hệ thống; truy cập file ở cấp quản trị hệ thống |
+| SYSTEM_ADMIN | Quản lý tài khoản/quyền/trường/cấu hình toàn hệ thống; dashboard mọi trường; nhật ký thao tác. Chỉ mở được thư và ảnh **chưa có nơi tiếp nhận** |
+
+Dashboard và file xuất chỉ có số liệu tổng hợp. Nhóm ít học sinh hơn `stats.min_group_size` (mặc định 5) bị ẩn số liệu cảm xúc; nếu lấy tổng trừ các nhóm còn lại mà suy ra được nhóm bị ẩn thì ẩn thêm một nhóm nữa. Vì vậy học sinh **chưa xếp lớp** cũng tính là một nhóm: hãy xếp lớp đủ trước khi xem báo cáo. Thư chỉ thống kê theo trường. Giới hạn còn lại: người có quyền vẫn có thể so hai khoảng thời gian gần nhau để suy đoán, nên mọi lần xuất đều được ghi nhật ký.
 
 Không dùng trường đầu tiên hoặc tổ chức đầu tiên làm quyền mặc định. Trường/tổ chức rỗng không có nghĩa là quyền toàn cục. Giao diện quản trị đầy đủ cho tất cả vai trò vẫn là hạng mục tiếp theo; API đã có kiểm tra quyền.
 

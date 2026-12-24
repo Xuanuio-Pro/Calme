@@ -50,7 +50,7 @@ class FeatureCase(unittest.IsolatedAsyncioTestCase):
             ('system', 'SYSTEM_ADMIN', None, None), ('org', 'ORGANIZATION', None, self.org),
         ]:
             self.ids[name] = await self.add_user(name, role, school, org)
-        self.key = patch.object(settings, 'OPENAI_API_KEY', '')
+        self.key = patch.multiple(settings, AI_PROVIDER='openai', OPENAI_API_KEY='', OPENAI_REASONING_EFFORT='none')
         self.key.start()
         self.addCleanup(self.key.stop)
         self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test')
@@ -407,6 +407,7 @@ class LearningTests(FeatureCase):
 
 
 class AITests(FeatureCase):
+    @patch.object(settings, 'OPENAI_API_KEY', 'test-key')
     def test_chat_parameters_per_model(self):
         self.assertEqual(chat_params(100, 0.5, 'gpt-6-luna'),
                          {'model': 'gpt-6-luna', 'max_completion_tokens': 100, 'reasoning_effort': 'none', 'temperature': 0.5})
@@ -464,6 +465,7 @@ class AITests(FeatureCase):
         self.assertEqual(history['messages'][0]['risk_type'], 'CYBER_BULLYING')
         self.assertIsNotNone(get_chatbot_service_v2())
 
+    @patch.multiple(settings, AI_PROVIDER='gemini', GEMINI_API_KEY='test-gemini')
     async def test_voice_key(self):
         await self.call('POST', '/voice-chat/rtc/session', 'student', expect=503)
         await self.call('POST', '/voice-chat/rtc/session', 'teacher', expect=403)
@@ -478,6 +480,7 @@ class AITests(FeatureCase):
             data = await self.call('POST', '/voice-chat/rtc/session', 'student')
             self.assertEqual(data['ephemeral_token'], 'ek_test')
             self.assertTrue(sent['url'].endswith('/v1/realtime/client_secrets'))
+            self.assertEqual(sent['headers']['Authorization'], 'Bearer sk-secret')
             self.assertEqual(sent['json']['session']['type'], 'realtime')
             sent['status'] = 401
             with self.assertLogs(level='ERROR'):

@@ -6,7 +6,7 @@ FastAPI backend cho hệ thống hỗ trợ sức khỏe tâm thần học đư�
 
 - Python 3.11+
 - PostgreSQL 15+ (hoặc Supabase)
-- OpenAI API key
+- Khóa AI tùy chọn. Giọng nói cần `OPENAI_API_KEY`.
 
 ---
 
@@ -34,7 +34,8 @@ Chỉnh `.env`:
 ```env
 DATABASE_URL=postgresql+asyncpg://user:password@localhost:5432/calmi
 SECRET_KEY=your-secret-key-min-32-chars
-OPENAI_API_KEY=sk-...
+AI_PROVIDER=auto
+OPENAI_API_KEY=
 ```
 
 > Xem `.env.example` để biết đầy đủ các biến.
@@ -132,11 +133,30 @@ backend/
 |------|----------|-------|
 | `DATABASE_URL` | ✅ | `postgresql+asyncpg://...` |
 | `SECRET_KEY` | ✅ | JWT secret (≥32 ký tự) |
-| `OPENAI_API_KEY` | ✅ | Cho AI chatbot |
-| `OPENAI_MODEL` | | Default: `gpt-4.1-nano` |
+| `AI_PROVIDER` | | Mặc định `auto`. `auto` ưu tiên OpenAI → Gemini → custom. Chọn `openai`, `gemini` hoặc `custom` để cố định nơi xử lý dữ liệu. |
+| `OPENAI_API_KEY` | | Mặc định trống. Dùng cho chat chữ qua OpenAI và bắt buộc khi trò chuyện bằng giọng nói. |
+| `OPENAI_MODEL` | | Mặc định `gpt-6-luna`. Model chat chữ của OpenAI. |
+| `OPENAI_REASONING_EFFORT` | | Mặc định `none`. Mức suy luận cho model OpenAI có hỗ trợ (`none`, `low`, `medium`, `high`). |
+| `OPENAI_REALTIME_MODEL` | | Mặc định `gpt-realtime-2.1-mini`. Model trò chuyện bằng giọng nói. |
+| `OPENAI_TRANSCRIBE_MODEL` | | Mặc định `gpt-transcribe`. Model chuyển giọng nói thành văn bản. |
+| `GEMINI_API_KEY` | | Mặc định trống. Khóa Gemini API. |
+| `GEMINI_MODEL` | | Mặc định `gemini-3.1-flash-lite`. Model Gemini cho chat chữ, ảnh và JSON. |
+| `CUSTOM_AI_BASE_URL` | | Mặc định trống. URL gốc HTTP(S) tương thích OpenAI, gồm cả đường dẫn phiên bản nếu cần. |
+| `CUSTOM_AI_API_KEY` | | Mặc định trống. Để trống nếu máy chủ cục bộ không yêu cầu khóa. |
+| `CUSTOM_AI_MODEL` | | Mặc định trống. Tên model trên máy chủ tùy chỉnh. Cần cả URL và tên model. |
 | `CORS_ORIGINS` | | Default: `http://localhost:3000` |
 | `RESEND_API_KEY` | | Cho tính năng email |
 | `EMAIL_ENABLED` | | `false` để tắt email |
+
+Ví dụ cấu hình cho chat chữ (chọn một dòng dưới đây, thay phần trong dấu `<>`):
+
+- **OpenAI** chỉ cần `OPENAI_API_KEY=<khóa OpenAI>` với cấu hình mặc định.
+- **Gemini** đặt `AI_PROVIDER=gemini` và `GEMINI_API_KEY=<khóa Gemini>`. Có thể thêm `OPENAI_API_KEY` cho giọng nói.
+- **Ollama** đặt `AI_PROVIDER=custom`, `CUSTOM_AI_BASE_URL=http://localhost:11434/v1` và `CUSTOM_AI_MODEL=llama3.2`. Khi API chạy trong Docker Desktop, dùng `host.docker.internal` thay cho `localhost` để trỏ tới máy chủ.
+
+Chat, nhận xét cảm xúc, phân loại nguy cơ và phân tích thư (kể cả ảnh) dùng chung nhà cung cấp. Chỉ cấu hình dịch vụ được phép nhận dữ liệu học sinh. Nếu thiếu cấu hình hoặc gọi lỗi, hệ thống không thử nhà cung cấp khác. Phân loại nguy cơ và phân tích thư có quy tắc từ khóa dự phòng. Giọng nói luôn cần OpenAI.
+
+Với `custom`, kiểm tra model có hỗ trợ streaming cho chat, JSON cho phân loại và ảnh cho thư đính kèm. Dùng HTTPS khi kết nối ra ngoài máy cục bộ. Xem [API tương thích OpenAI của Google](https://ai.google.dev/gemini-api/docs/openai) và [Gemini 3.1 Flash-Lite](https://ai.google.dev/gemini-api/docs/models/gemini-3.1-flash-lite).
 
 ---
 

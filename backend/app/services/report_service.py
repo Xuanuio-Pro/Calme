@@ -12,9 +12,10 @@ from sqlalchemy import and_, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload, raiseload, selectinload
 
+from app.core.audit import audit
 from app.core.authorization import role_code
 from app.core.config import get_settings
-from app.core.labels import SEVERITIES, STATUS_LABELS
+from app.core.labels import SEVERITIES, SEVERITY_LABELS, STATUS_LABELS
 from app.models.class_ import Class
 from app.models.notification import Notification
 from app.models.reports import (
@@ -279,6 +280,7 @@ class ReportService:
         incident_type_id: int | None = None,
         from_date: datetime | None = None,
         to_date: datetime | None = None,
+        q: str | None = None,
         skip: int = 0,
         limit: int = 20,
     ) -> tuple[list[Report], int]:
@@ -294,6 +296,13 @@ class ReportService:
             conditions.append(Report.submitted_at >= from_date)
         if to_date:
             conditions.append(Report.submitted_at <= to_date)
+        if q and q.strip():
+            needle = q.strip()
+            number = needle.lstrip("#")
+            matches = Report.title.icontains(needle, autoescape=True)
+            if number.isascii() and number.isdigit() and len(number) < 19:
+                matches = or_(matches, Report.id == int(number))
+            conditions.append(matches)
         total = await self.session.scalar(select(func.count(Report.id)).where(*conditions))
         reports = await self.session.scalars(
             select(Report).options(raiseload("*"), selectinload(Report.incident_type))
@@ -405,6 +414,27 @@ class ReportService:
                 text += f"\n\nLời nhắn: {note}"
             self.session.add(Notification(user_id=report.reporter_user_id, report_id=report_id,
                                           type="REPORT_STATUS", title=title, content=text, is_read=False))
+        audit(self.session, actor, "report.status", f"Thư #{report_id}", school_id=report.school_id,
+              detail=f"{STATUS_LABELS.get(current, current)} → {STATUS_LABELS[to_status]}" if to_status != current
+              else "Phản hồi học sinh" if share_note else "Ghi chú nội bộ")
+        await self.session.commit()
+        return await self.report_repo.get_by_id_with_relations(report_id)
+
+    async def change_severity(self, report_id: int, severity: str, actor: User, note: str | None = None) -> Report:
+        """Replace the suggested level; the change stays in the letter's internal history."""
+        await self.get_receiver_report(report_id, actor)
+        report = await self.session.scalar(select(Report).options(raiseload("*")).where(Report.id == report_id)
+            .with_for_update().execution_options(populate_existing=True))
+        if report.severity_level == severity:
+            raise ReportServiceError("Thư đang ở mức độ này")
+        change = f"{SEVERITY_LABELS.get(report.severity_level, report.severity_level)} → {SEVERITY_LABELS[severity]}"
+        report.severity_level = severity
+        report.updated_at = datetime.utcnow()
+        note = (note or "").strip()
+        self.session.add(ReportStatusHistory(
+            report_id=report_id, from_status=report.status, to_status=report.status, changed_by_user_id=actor.id,
+            note=f"Đổi mức độ: {change}" + (f". {note}" if note else ""), visible_to_reporter=False))
+        audit(self.session, actor, "report.severity", f"Thư #{report_id}", change, report.school_id)
         await self.session.commit()
         return await self.report_repo.get_by_id_with_relations(report_id)
 
@@ -432,6 +462,7 @@ class ReportService:
         self.session.add(Notification(user_id=user_id, report_id=report_id, type="REPORT_RECEIVED",
             title="Bạn được giao một báo cáo", is_read=False,
             content=f"Nhà trường nhờ bạn cùng xử lý báo cáo số {report_id}."))
+        audit(self.session, admin, "report.assign", f"Thư #{report_id}", school_id=report.school_id)
         await self.session.commit()
         self.session.expire_all()
         return await self.report_repo.get_by_id_with_relations(report_id)

@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-24: Cổng quản trị cho giáo viên quản lý và Admin
+
+- Dashboard cảm xúc theo trường, khối, lớp; cảnh báo xu hướng; thống kê thư theo trường; xuất Excel và CSV. Hợp đồng API: `docs/API-QUAN-TRI.md`.
+- Nhóm quá ít học sinh bị ẩn số liệu. Không có thống kê thư theo khối hay lớp.
+- Quản lý học sinh: giới tính, lịch sử chuyển lớp, nhập danh sách từ Excel.
+- Admin: cấu hình ngưỡng, năm học và học kỳ, loại sự việc, khóa trường, nhật ký thao tác.
+- Hòm thư: tìm kiếm, sửa mức độ do AI gợi ý, ghi nhật ký mỗi lần mở thư.
+- **Email báo thư mới không còn chứa nội dung thư và ảnh**, chỉ có thông báo và liên kết đăng nhập.
+- **Admin hệ thống không còn mở được ảnh đính kèm của mọi thư**, chỉ của thư chưa có nơi nhận.
+- Migration `005`. Dữ liệu demo PTIT School: `python seed_ptit_demo.py`.
+
+## 2026-12-24: Chọn nhà cung cấp AI
+
+- Chat chữ, nhận xét cảm xúc, phân loại nguy cơ và phân tích thư dùng được OpenAI, Gemini hoặc API tương thích OpenAI. Cấu hình cũ chỉ có `OPENAI_API_KEY` vẫn dùng được.
+- `AI_PROVIDER=auto` ưu tiên OpenAI, Gemini rồi custom. Có thể chọn cố định nhà cung cấp. Khi lỗi, hệ thống không gửi lại dữ liệu sang dịch vụ khác. Giọng nói vẫn cần OpenAI.
+- Log lỗi AI chỉ ghi loại lỗi và mã HTTP (ví dụ key sai là `AuthenticationError (HTTP 401)`), không ghi nội dung phản hồi hay ngoại lệ.
+
 ## 2026-12-24: Hoàn thiện chức năng và APK 2.0.0
 
 ### Chức năng mới

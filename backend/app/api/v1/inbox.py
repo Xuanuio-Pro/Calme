@@ -7,11 +7,12 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.audit import audit
 from app.core.database import get_db
 from app.core.deps import require_roles
 from app.models.user import User
 from app.schemas.common import api_error, api_list_response, api_response
-from app.schemas.reports import ReportAssign, ReportReceiverRead, ReportStatusUpdate
+from app.schemas.reports import ReportAssign, ReportReceiverRead, ReportSeverityUpdate, ReportStatusUpdate
 from app.services.report_service import (
     ReportNotFoundError,
     ReportService,
@@ -49,6 +50,7 @@ async def list_inbox_reports(
     incident_type_id: int | None = Query(None),
     from_date: datetime | None = Query(None),
     to_date: datetime | None = Query(None),
+    q: str | None = Query(None, max_length=100, description="Part of the title, or a letter's number"),
     skip: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
     current_user: User = Staff,
@@ -57,7 +59,7 @@ async def list_inbox_reports(
     """Reports sent or assigned to the current user; `total` counts every page."""
     reports, total = await service.list_receiver_reports(
         receiver=current_user, status=status_filter, severity_level=severity_level,
-        incident_type_id=incident_type_id, from_date=from_date, to_date=to_date, skip=skip, limit=limit)
+        incident_type_id=incident_type_id, from_date=from_date, to_date=to_date, q=q, skip=skip, limit=limit)
     return api_list_response(data=[ReportReceiverRead.model_validate(r) for r in reports], total=total)
 
 
@@ -79,7 +81,10 @@ async def get_inbox_report(report_id: int, current_user: User = Staff,
     """One report. The reporter's name is included only when they chose not to be anonymous."""
     with report_errors():
         report = await service.get_receiver_report(report_id, current_user)
-        return api_response(data=await service.receiver_detail(report))
+        detail = await service.receiver_detail(report)
+        audit(service.session, current_user, "report.view", f"Thư #{report_id}", school_id=report.school_id)
+        await service.session.commit()
+        return api_response(data=detail)
 
 
 @router.patch("/{report_id}/status")
@@ -89,6 +94,15 @@ async def update_report_status(report_id: int, data: ReportStatusUpdate, current
     with report_errors():
         report = await service.change_status(report_id, data.to_status, current_user, data.note, data.share_note)
         return api_response(data=await service.receiver_detail(report), message="Đã cập nhật báo cáo")
+
+
+@router.patch("/{report_id}/severity")
+async def update_report_severity(report_id: int, data: ReportSeverityUpdate, current_user: User = Staff,
+                                 service: ReportService = Depends(get_report_service)):
+    """Correct the level AI or the keyword rules suggested. The student is not notified."""
+    with report_errors():
+        report = await service.change_severity(report_id, data.severity_level, current_user, data.note)
+        return api_response(data=await service.receiver_detail(report), message="Đã đổi mức độ")
 
 
 @router.post("/{report_id}/assign")

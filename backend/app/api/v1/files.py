@@ -7,7 +7,6 @@ from sqlalchemy.orm import raiseload
 from app.core.database import get_db
 from app.core.config import get_settings
 from app.core.deps import get_current_user
-from app.core.authorization import role_code
 from app.models.file import File
 from app.models.reports import Report, ReportAttachment
 from app.schemas.common import api_response
@@ -20,7 +19,7 @@ async def authorized_file(file_id, user, db):
     file = await db.scalar(select(File).options(raiseload("*")).where(File.id == file_id))
     if not file:
         raise HTTPException(404, "Tệp không tồn tại")
-    allowed = role_code(user) == "SYSTEM_ADMIN" or file.owner_user_id == user.id or bool(await db.scalar(
+    allowed = file.owner_user_id == user.id or bool(await db.scalar(
         select(Report.id).join(ReportAttachment).where(
             ReportAttachment.file_id == file_id, Report.deleted_at.is_(None),
             or_(Report.reporter_user_id == user.id, report_scope(user))).limit(1)))

@@ -18,8 +18,8 @@ export const ROLES = {
     STUDENT: 'Học sinh',
     TEACHER: 'Giáo viên',
     COUNSELOR: 'Tư vấn viên',
-    SCHOOL_ADMIN: 'Quản trị trường',
-    SYSTEM_ADMIN: 'Quản trị hệ thống',
+    SCHOOL_ADMIN: 'Giáo viên quản lý',
+    SYSTEM_ADMIN: 'Admin hệ thống',
     ORGANIZATION: 'Tổ chức hỗ trợ',
 };
 
