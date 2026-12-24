@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.chat import ChatSession
 from app.models.user import User
-from app.core.config import require_openai_configured
+from app.core.openai_client import require_chat_provider
 from app.repositories.chat_repository import (
     ChatMessageRepository,
     ChatSessionRepository,
@@ -63,15 +63,15 @@ class ChatServiceV2:
         self.message_repo = ChatMessageRepository(session)
         self.mood_repo = MoodRepository(session)
 
-    # AI clients are resolved on first use so session/history endpoints work without OpenAI config.
+    # AI clients are resolved on first use so session/history endpoints work without AI config.
     @property
     def risk_detector(self):
-        require_openai_configured()
+        require_chat_provider()
         return get_ai_risk_detector()
 
     @property
     def chatbot(self):
-        require_openai_configured()
+        require_chat_provider()
         return get_chatbot_service_v2()
 
     async def create_session(self, user: User) -> SessionCreateResponse:

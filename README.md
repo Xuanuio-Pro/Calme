@@ -6,7 +6,7 @@ Repo này gồm ba phần của cùng một hệ thống:
 
 | Thư mục | Vai trò | Công nghệ |
 | --- | --- | --- |
-| [`backend/`](backend/) | API, xác thực, nghiệp vụ, AI, lưu trữ | Python 3.12, FastAPI, SQLAlchemy async, PostgreSQL, OpenAI, Resend |
+| [`backend/`](backend/) | API, xác thực, nghiệp vụ, AI, lưu trữ | Python 3.12, FastAPI, SQLAlchemy async, PostgreSQL, SDK OpenAI, Resend |
 | [`web/`](web/) | Giao diện web ưu tiên điện thoại, kèm nginx chuyển tiếp `/api` | React 19, Vite 7, Tailwind CSS, Axios |
 | [`mobile/`](mobile/) | App Android/iOS bọc web trong WebView | Flutter, `webview_flutter`, `image_picker`, `url_launcher`, `permission_handler` |
 
@@ -14,7 +14,7 @@ App mobile không chứa giao diện riêng, chỉ mở web của máy chủ Cal
 
 ```text
 Điện thoại / trình duyệt ──► web (nginx, cổng 13000) ──► /api ──► API (FastAPI) ──► PostgreSQL
-                                                                   └──► OpenAI, Resend
+                                                                   └──► OpenAI / Gemini / API tùy chỉnh, Resend
 ```
 
 Điện thoại chỉ cần truy cập được **một** địa chỉ là địa chỉ của web.
@@ -39,12 +39,30 @@ Các biến tuỳ chọn, đặt trong shell hoặc file `.env` ở thư mục g
 
 | Biến | Mặc định | Ghi chú |
 | --- | --- | --- |
-| `OPENAI_API_KEY` | trống | Thiếu key thì chat, voice và tóm tắt cảm xúc báo "tạm ngưng"; các chức năng khác vẫn chạy |
+| `AI_PROVIDER` | `auto` | `auto` ưu tiên OpenAI → Gemini → custom. Chọn `openai`, `gemini` hoặc `custom` để cố định nơi xử lý dữ liệu. |
+| `OPENAI_API_KEY` | trống | Dùng cho chat chữ qua OpenAI và bắt buộc khi trò chuyện bằng giọng nói. |
+| `OPENAI_MODEL` | `gpt-6-luna` | Model chat chữ của OpenAI. |
+| `OPENAI_REASONING_EFFORT` | `none` | Mức suy luận cho model OpenAI có hỗ trợ (`none`, `low`, `medium`, `high`). |
+| `OPENAI_REALTIME_MODEL` | `gpt-realtime-2.1-mini` | Model trò chuyện bằng giọng nói. |
+| `OPENAI_TRANSCRIBE_MODEL` | `gpt-transcribe` | Model chuyển giọng nói thành văn bản. |
+| `GEMINI_API_KEY` | trống | Khóa Gemini API. |
+| `GEMINI_MODEL` | `gemini-3.1-flash-lite` | Model Gemini cho chat chữ, ảnh và JSON. |
+| `CUSTOM_AI_BASE_URL` | trống | URL gốc HTTP(S) tương thích OpenAI, gồm cả đường dẫn phiên bản nếu cần. |
+| `CUSTOM_AI_API_KEY` | trống | Để trống nếu máy chủ cục bộ không yêu cầu khóa. |
+| `CUSTOM_AI_MODEL` | trống | Tên model trên máy chủ tùy chỉnh. Cần cả URL và tên model. |
 | `API_PORT`, `WEB_PORT` | `18000`, `13000` | Cổng API chỉ mở cho chính máy này |
 | `BIND_ADDRESS` | `127.0.0.1` | Đặt `0.0.0.0` để điện thoại cùng mạng mở được web |
 | `PUBLIC_WEB_URL` | `http://localhost:13000` | Địa chỉ dùng trong liên kết của email |
 | `EMAIL_ENABLED`, `RESEND_API_KEY`, `EMAIL_FROM` | tắt | Bật email xác thực, đặt lại mật khẩu, báo có thư mới |
 | `POSTGRES_PASSWORD`, `SECRET_KEY` | giá trị dev | Chỉ dùng cho máy local |
+
+Ví dụ cấu hình cho chat chữ (chọn một dòng dưới đây, thay phần trong dấu `<>`):
+
+- **OpenAI** chỉ cần `OPENAI_API_KEY=<khóa OpenAI>` với cấu hình mặc định.
+- **Gemini** đặt `AI_PROVIDER=gemini` và `GEMINI_API_KEY=<khóa Gemini>`. Có thể thêm `OPENAI_API_KEY` cho giọng nói.
+- **Ollama** đặt `AI_PROVIDER=custom`, `CUSTOM_AI_BASE_URL=http://localhost:11434/v1` và `CUSTOM_AI_MODEL=llama3.2`. Khi API chạy trong Docker Desktop, dùng `host.docker.internal` thay cho `localhost` để trỏ tới máy chủ.
+
+Chat, nhận xét cảm xúc, phân loại nguy cơ và phân tích thư (kể cả ảnh) dùng chung nhà cung cấp. Chỉ cấu hình dịch vụ được phép nhận dữ liệu học sinh. Nếu thiếu cấu hình hoặc gọi lỗi, hệ thống không thử nhà cung cấp khác. Phân loại nguy cơ và phân tích thư có quy tắc từ khóa dự phòng. Giọng nói luôn cần OpenAI.
 
 Muốn có thêm dữ liệu mẫu (trường, tài khoản demo, nội dung học tập):
 
@@ -95,7 +113,7 @@ Thêm `--dart-define=APP_WEB_URL=https://<domain>` để app mở thẳng một 
 
 | Phần | Lệnh | Ghi chú |
 | --- | --- | --- |
-| Backend | `python -m unittest discover -s tests -v` (trong `backend/`) | Cần PostgreSQL với database **tên kết thúc bằng `_test`**; test sẽ xoá dữ liệu trong đó. Không gọi OpenAI/Resend thật |
+| Backend | `python -m unittest discover -s tests -v` (trong `backend/`) | Cần PostgreSQL với database **tên kết thúc bằng `_test`**; test sẽ xoá dữ liệu trong đó. Không gọi dịch vụ AI/Resend thật |
 | Web | `npm ci && npm test && npm run build` (trong `web/`) | Dùng Node test runner, không cần trình duyệt |
 | Mobile | `flutter analyze && flutter test` (trong `mobile/`) | |
 
@@ -139,7 +157,7 @@ Các chức năng cho học sinh, giáo viên, tư vấn viên, quản trị tr�
 
 Cần chủ dự án cung cấp trước khi dùng thật:
 
-- **`OPENAI_API_KEY`** cho chat, giọng nói, nhận xét tuần và gợi ý xử lý thư. Phần này mới thử với dịch vụ giả lập. Thiếu key thì app báo tạm ngưng, còn mức độ của thư được đánh giá bằng quy tắc từ khóa.
+- **AI** cần cấu hình theo bảng trên. Nếu chưa cấu hình, chat và nhận xét tuần báo tạm ngưng. Giọng nói cần riêng `OPENAI_API_KEY`.
 - **Resend và domain gửi thư** để có email xác thực và đặt lại mật khẩu. Khi email tắt, quản trị trường có thể đặt lại mật khẩu cho người dùng.
 - **Máy chủ có HTTPS** nếu muốn dùng ngoài mạng nội bộ hoặc dùng giọng nói.
 - **Người duyệt nội dung**: 5 bài Tin tức có sẵn do AI soạn, cần người có chuyên môn đọc lại.
@@ -148,6 +166,6 @@ Chi tiết từng đợt sửa: [CHANGELOG.md](CHANGELOG.md).
 
 ## Bảo mật
 
-- Không commit `.env`, API key hay keystore. Key OpenAI/Resend chỉ đặt ở phía server.
+- Không commit `.env`, API key hay keystore. Key AI/Resend chỉ đặt ở phía server.
 - Phân quyền được kiểm tra ở backend cho từng request; ẩn nút ở giao diện không thay thế kiểm tra quyền.
 - Danh sách quyền theo vai trò: [backend/FOUNDATION.md](backend/FOUNDATION.md#2-ranh-giới-quyền-sử-dụng).

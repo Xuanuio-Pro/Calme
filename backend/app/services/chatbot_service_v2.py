@@ -8,7 +8,12 @@ import logging
 from dataclasses import dataclass
 from typing import AsyncGenerator
 
-from app.core.openai_client import chat_params, get_async_openai_client, quick_chat_completion
+from app.core.openai_client import (
+    chat_params,
+    describe_ai_error,
+    get_async_openai_client,
+    quick_chat_completion,
+)
 from app.models.chat import ChatMessage, ChatSession
 from app.services.ai_risk_detector_service import RiskDetectionResult, actions_for_risk
 from app.services.mood_service import mood_label
@@ -97,13 +102,13 @@ class ChatbotServiceV2:
             if not text.strip():
                 raise RuntimeError("Empty completion")
         except Exception as exc:
-            logger.exception("Chat completion failed")
+            logger.error("Chat completion failed: %s", describe_ai_error(exc))
             if text.strip():
                 pass  # keep what the student has already read
             else:
                 text = self._safety_reply(risk_result.risk_level)
                 if text is None:
-                    raise ChatbotUnavailableError("Chat completion failed") from exc
+                    raise ChatbotUnavailableError("Chat completion failed") from None
                 yield {"type": "token", "content": text}
         yield {
             "type": "done",
@@ -156,8 +161,8 @@ class ChatbotServiceV2:
                 temperature=0.3,
             )
             return summary.strip() or existing
-        except Exception:
-            logger.exception("Conversation summary failed")
+        except Exception as exc:
+            logger.error("Conversation summary failed: %s", describe_ai_error(exc))
             return existing
 
 

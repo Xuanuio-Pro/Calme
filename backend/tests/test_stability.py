@@ -47,7 +47,7 @@ class StabilityIntegration(unittest.IsolatedAsyncioTestCase):
         await engine.dispose()
 
     async def test_chat_without_openai_reports_unavailable_instead_of_500(self):
-        with patch.object(settings, 'OPENAI_API_KEY', ''):
+        with patch.multiple(settings, AI_PROVIDER='openai', OPENAI_API_KEY=''):
             r = await self.client.post('/api/v1/chat/sessions', headers=self.headers)
             self.assertEqual(r.status_code, 201, r.text)
             sid = r.json()['data']['session_id']
@@ -139,7 +139,7 @@ class StabilityIntegration(unittest.IsolatedAsyncioTestCase):
         r = await self.client.post('/api/v1/moods/', headers=self.headers, json={'mood_value': 40, 'note': 'Buồn'})
         self.assertTrue(r.json()['success'], r.text)
         cache.clear()
-        with patch.object(settings, 'OPENAI_API_KEY', ''):
+        with patch.multiple(settings, AI_PROVIDER='openai', OPENAI_API_KEY=''):
             r = await self.client.get('/api/v1/moods/ai-summary', headers=self.headers)
         self.assertEqual(r.status_code, 503, r.text)
         cache.clear()

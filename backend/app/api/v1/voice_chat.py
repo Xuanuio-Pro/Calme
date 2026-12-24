@@ -75,11 +75,12 @@ async def create_rtc_session(current_user: User = Depends(require_roles("STUDENT
                         f"{settings.SECRET_KEY}:{current_user.id}".encode()).hexdigest(),
                 },
             )
-    except httpx.HTTPError:
-        logger.exception("Realtime key request failed")
-        raise HTTPException(503, "AI_UNAVAILABLE")
-    token = response.json().get("value") if response.status_code in (200, 201) else None
-    if not token:
-        logger.error("Realtime key refused: HTTP %s %s", response.status_code, response.text[:300])
+        data = response.json() if response.status_code in (200, 201) else None
+        token = data.get("value") if isinstance(data, dict) else None
+    except Exception:
+        logger.error("Realtime key request failed")
+        raise HTTPException(503, "AI_UNAVAILABLE") from None
+    if not isinstance(token, str) or not token.strip():
+        logger.error("Realtime key refused: HTTP %s", response.status_code)
         raise HTTPException(503, "AI_UNAVAILABLE")
     return {"ephemeral_token": token, "model": settings.OPENAI_REALTIME_MODEL}

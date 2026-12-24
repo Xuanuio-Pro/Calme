@@ -9,9 +9,9 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import AIUnavailableError, require_openai_configured
+from app.core.config import AIUnavailableError
 from app.core.database import get_db
-from app.core.openai_client import quick_chat_completion
+from app.core.openai_client import describe_ai_error, quick_chat_completion
 from app.core.deps import get_current_user
 from app.core.cache import cache
 from app.models.user import User
@@ -31,7 +31,7 @@ router = APIRouter(prefix="/moods", tags=["Moods - Emotion Diary"])
 
 # Cache TTLs
 MOOD_CACHE_TTL = 120       # 2 phút cho mood data
-AI_SUMMARY_CACHE_TTL = 600  # 10 phút cho AI summary (tốn tiền OpenAI)
+AI_SUMMARY_CACHE_TTL = 600  # Lưu nhận xét AI trong 10 phút
 
 
 def get_mood_service(db: AsyncSession = Depends(get_db)) -> MoodService:
@@ -145,7 +145,7 @@ async def get_ai_mood_summary(
     service: MoodService = Depends(get_mood_service),
     db: AsyncSession = Depends(get_db),
 ):
-    """AI-generated weekly mood summary. (Cached 10 min — tốn OpenAI credit)"""
+    """AI-generated weekly mood summary, cached for 10 minutes."""
     cache_key = f"moods:{current_user.id}:ai_summary"
     cached_data = cache.get(cache_key)
     if cached_data is not None:
@@ -183,16 +183,15 @@ Yêu cầu:
 - Viết như đang nói chuyện với học sinh"""
 
     try:
-        require_openai_configured()
         ai_summary = await quick_chat_completion(
             messages=[{"role": "user", "content": prompt}],
             max_tokens=150,
         )
     except AIUnavailableError:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "AI_UNAVAILABLE")
-    except Exception:
+    except Exception as exc:
         # Do not show a canned sentence as if the AI had read the student's week
-        logger.exception("AI mood summary failed for user %s", current_user.id)
+        logger.error("AI mood summary failed for user %s: %s", current_user.id, describe_ai_error(exc))
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "AI_UNAVAILABLE")
 
     result = api_response(

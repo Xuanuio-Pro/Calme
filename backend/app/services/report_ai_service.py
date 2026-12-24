@@ -1,5 +1,5 @@
 """
-Report AI Service - Severity analysis using OpenAI.
+Report AI Service - Severity analysis using Chat Completions.
 Supports text + image input for multimodal analysis.
 
 OPTIMIZED: Uses shared AsyncOpenAI client with connection pooling.
@@ -14,8 +14,12 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import get_settings
-from app.core.openai_client import chat_params, get_async_openai_client
+from app.core.openai_client import (
+    chat_params,
+    describe_ai_error,
+    get_async_openai_client,
+    resolve_chat_provider,
+)
 from app.models.reports import Report, ReportAIAnalysis
 from app.repositories.report_repository import (
     ReportAIAnalysisRepository,
@@ -25,7 +29,6 @@ from app.repositories.report_repository import (
 from app.services.risk_detector_service import get_risk_detector
 
 logger = logging.getLogger(__name__)
-settings = get_settings()
 
 
 @dataclass
@@ -146,7 +149,6 @@ class ReportAIService:
         self.report_repo = ReportRepository(session)
         self.analysis_repo = ReportAIAnalysisRepository(session)
         self.attach_repo = ReportAttachmentRepository(session)
-        self.model_name = settings.OPENAI_MODEL
 
     @property
     def client(self):
@@ -219,10 +221,11 @@ class ReportAIService:
 
         messages.append({"role": "user", "content": user_content})
 
+        params = chat_params(900)
         response = await self.client.chat.completions.create(
             messages=messages,
             response_format={"type": "json_object"},
-            **chat_params(900),
+            **params,
         )
         result = json.loads(response.choices[0].message.content or "")
         severity_level = result.get("severity_level") if isinstance(result, dict) else None
@@ -235,7 +238,7 @@ class ReportAIService:
 
         raw_result = {
             "analyzed_at": datetime.utcnow().isoformat(),
-            "model": self.model_name,
+            "model": params["model"],
             "response": result,
             "images_count": len(image_paths) if image_paths else 0,
         }
@@ -246,14 +249,14 @@ class ReportAIService:
             guidance=guidance,
             receiver_guidance=receiver_guidance,
             raw_result=raw_result,
-            model_name=self.model_name,
+            model_name=params["model"],
         )
 
     async def analyze_and_save(self, report: Report) -> AIAnalysisResult:
         """Analyze report (with attachments) and save results to database."""
         report_id = report.id  # Cache ID prevent expiration issue after commit
         incident_code = report.incident_type.code if report.incident_type else None
-        if not get_settings().OPENAI_API_KEY:
+        if resolve_chat_provider() is None:
             return await self._save(report_id, assess_with_rules(report), incident_code)
 
         # Get image attachments
@@ -267,8 +270,8 @@ class ReportAIService:
 
         try:
             result = await self.analyze_report(report, image_paths)
-        except Exception:
-            logger.exception("AI analysis of report %s failed; using keyword rules", report_id)
+        except Exception as exc:
+            logger.error("AI analysis of report %s failed: %s; using keyword rules", report_id, describe_ai_error(exc))
             result = assess_with_rules(report)
         return await self._save(report_id, result, incident_code)
 

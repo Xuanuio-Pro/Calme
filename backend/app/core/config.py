@@ -8,7 +8,10 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_file=".env", env_file_encoding="utf-8", case_sensitive=True,
+        extra="ignore", hide_input_in_errors=True,
+    )
     DATABASE_URL: str
     APP_NAME: str = "Calmi"
     APP_VERSION: str = "0.1.0"
@@ -28,7 +31,13 @@ class Settings(BaseSettings):
     EMAIL_FROM: str = "Calmi <onboarding@resend.dev>"
     REPORT_RECIPIENT_EMAILS: str = ""
     EMAIL_ENABLED: bool = False
-    OPENAI_API_KEY: str = ""
+    AI_PROVIDER: Literal["auto", "openai", "gemini", "custom"] = "auto"
+    GEMINI_API_KEY: str = Field("", repr=False)
+    GEMINI_MODEL: str = "gemini-3.1-flash-lite"
+    CUSTOM_AI_BASE_URL: str = ""
+    CUSTOM_AI_API_KEY: str = Field("", repr=False)
+    CUSTOM_AI_MODEL: str = ""
+    OPENAI_API_KEY: str = Field("", repr=False)
     OPENAI_MODEL: str = "gpt-6-luna"
     # "none" keeps chat replies fast; some larger models only accept "low" or higher.
     OPENAI_REASONING_EFFORT: Literal["none", "low", "medium", "high"] = "none"
@@ -82,7 +91,7 @@ def get_settings() -> Settings:
 
 
 class AIUnavailableError(RuntimeError):
-    """OpenAI is not configured on this server; AI features must report unavailable, not crash."""
+    """The selected AI service is unavailable."""
 
 
 def require_openai_configured() -> None:

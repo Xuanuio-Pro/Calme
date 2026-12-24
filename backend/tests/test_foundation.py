@@ -29,6 +29,7 @@ FIXTURE_HASH = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt(rounds=4)).decode
 
 class FoundationIntegration(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.enterContext(patch.multiple(settings, AI_PROVIDER="openai", OPENAI_API_KEY=""))
         url = settings.DATABASE_URL.replace('postgresql+asyncpg://','postgresql://')
         if not urlsplit(url).path.endswith('_test'):
             raise RuntimeError('Tests require a separate database ending in _test')

@@ -29,13 +29,13 @@ async def lifespan(app: FastAPI):
     # Startup
     print(f"[Calmi] Khoi dong ung dung {settings.APP_NAME} v{settings.APP_VERSION}")
 
-    # OPTIMIZED: Warm up OpenAI connection pool
+    # Initialize the selected chat client without making a request.
     try:
         from app.core.openai_client import get_async_openai_client
-        client = get_async_openai_client()
-        print("[Calmi] [OK] OpenAI client initialized with connection pool")
-    except Exception as e:
-        print(f"[Calmi] [WARN] OpenAI client warmup failed: {e}")
+        get_async_openai_client()
+        print("[Calmi] [OK] Chat client initialized with connection pool")
+    except Exception:
+        print("[Calmi] [WARN] Chat client unavailable")
 
     yield
 

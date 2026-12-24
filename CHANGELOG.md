@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-24: Chọn nhà cung cấp AI
+
+- Chat chữ, nhận xét cảm xúc, phân loại nguy cơ và phân tích thư dùng được OpenAI, Gemini hoặc API tương thích OpenAI. Cấu hình cũ chỉ có `OPENAI_API_KEY` vẫn dùng được.
+- `AI_PROVIDER=auto` ưu tiên OpenAI, Gemini rồi custom. Có thể chọn cố định nhà cung cấp. Khi lỗi, hệ thống không gửi lại dữ liệu sang dịch vụ khác. Giọng nói vẫn cần OpenAI.
+- Log lỗi AI chỉ ghi loại lỗi và mã HTTP (ví dụ key sai là `AuthenticationError (HTTP 401)`), không ghi nội dung phản hồi hay ngoại lệ.
+
 ## 2026-12-24: Hoàn thiện chức năng và APK 2.0.0
 
 ### Chức năng mới
